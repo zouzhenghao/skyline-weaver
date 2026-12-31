@@ -1,0 +1,286 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import puppeteer from 'puppeteer-core';
+
+const ROOT = process.cwd();
+const DIST = path.join(ROOT, 'dist');
+const PORT = 4179;
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css' };
+const server = http.createServer((req, res) => {
+  const file = path.join(DIST, req.url === '/' ? 'index.html' : req.url.split('?')[0]);
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+
+await new Promise(r => server.listen(PORT, '127.0.0.1', r));
+
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  headless: 'new',
+  args: [
+    '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+    '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+    '--window-size=1280,720',
+  ],
+});
+
+const page = await browser.newPage();
+await page.setViewport({ width: 1280, height: 720 });
+const errors = [];
+page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));
+page.on('console', m => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text()); });
+
+await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'networkidle0' });
+await page.waitForFunction(() => !!window.__game, { timeout: 15000 });
+await new Promise(r => setTimeout(r, 600));
+await page.screenshot({ path: path.join(ROOT, 'shot_v2_start.png') });
+
+// 进入游戏
+await page.click('#startBtn');
+await new Promise(r => setTimeout(r, 500));
+await page.screenshot({ path: path.join(ROOT, 'shot_v2_play.png') });
+
+// 基础信息与状态机测试
+const result = await page.evaluate(() => {
+  const g = window.__game;
+  const { player, city, followCam, challenges } = g;
+  const out = { buildings: city.buildings.length, anchors: city.anchors.length, tests: {} };
+  const baseInput = (o = {}) => ({
+    moveX: 0, moveZ: 0, sprint: false, swingHeld: false,
+    jumpPressed: false, swingPressed: false, swingReleased: false,
+    attachPressed: false, detachPressed: false, zipPressed: false,
+    cameraYaw: followCam.yaw, cameraForward3D: followCam.getForward(),
+    ...o,
+  });
+  const step = (n, o) => { for (let i = 0; i < n; i++) player.update(1 / 60, baseInput(o)); };
+
+  // 1. 地面加速与减速
+  player.resetToStart();
+  step(60, { moveZ: 1, sprint: true });
+  out.tests.groundSprintSpeed = +player.speed.toFixed(2);
+  step(60, {});
+  out.tests.groundDecelSpeed = +player.speed.toFixed(2);
+
+  // 2. 跳跃与落地
+  player.resetToStart();
+  step(1, { jumpPressed: true });
+  out.tests.jumpState = player.state;
+  step(120, {});
+  out.tests.afterLanding = { state: player.state, y: +player.pos.y.toFixed(2), grounded: player.grounded };
+
+  // 3. 高速冲向墙面 -> 自动贴墙
+  const target = city.buildings.find(b => b.isStart);
+  // 放在起始楼北侧墙外，朝 -Z 冲向墙面
+  player.pos.set(target.x, 22, target.maxZ + 3.5);
+  player.vel.set(0, 0, -24);
+  player.state = 'air'; player.grounded = false; player.wallLockTimer = 0;
+  followCam.yaw = 0; // 朝 -Z，仅测试碰撞贴墙
+  step(30, { moveZ: 0 });
+  out.tests.wallImpact = { state: player.state, y: +player.pos.y.toFixed(2), wall: !!player.wall };
+
+  // 4. 攀爬与翻越屋顶（切到攀爬模式并向上）
+  if (player.state === 'climb' || player.state === 'wallrun') {
+    followCam.yaw = 0;
+    step(1, { attachPressed: true }); // 切换攀爬模式
+    const climbStart = player.state;
+    step(160, { moveZ: 1, sprint: true });
+    challenges.update(1 / 60, player, 2);
+    out.tests.afterClimb = { climbStart, state: player.state, y: +player.pos.y.toFixed(2), mantles: player.stats.mantles, challengeIndex: challenges.index, score: challenges.score };
+  }
+
+  // 5. 蹬墙跳（先以真实碰撞贴墙，再按 Space）
+  player.pos.set(target.x, 30, target.maxZ + 1.2);
+  player.vel.set(0, 0, -12);
+  player.state = 'air'; player.grounded = false; player.wall = null; player.wallLockTimer = 0;
+  step(10, {});
+  const beforeJump = player.state;
+  step(1, { jumpPressed: true });
+  out.tests.wallJump = { before: beforeJump, after: player.state, vy: +player.vel.y.toFixed(2), vz: +player.vel.z.toFixed(2) };
+
+  // 6. 摆荡与释放
+  player.resetToStart();
+  followCam.yaw = 0; // 面向 -Z 城市中心
+  step(1, { swingPressed: true, swingHeld: true, moveZ: 1 });
+  out.tests.swingStart = { state: player.state, hasSwing: !!player.swing, anchor: player.swing ? player.swing.anchor.toArray().map(v => Math.round(v)) : null };
+  step(100, { swingHeld: true, moveZ: 1, sprint: true });
+  out.tests.swingSpeed = +player.totalSpeed.toFixed(2);
+  out.tests.swingY = +player.pos.y.toFixed(2);
+  step(1, { swingHeld: false, swingReleased: true });
+  out.tests.swingRelease = { state: player.state, vy: +player.vel.y.toFixed(2), swings: player.stats.swings };
+
+  // 7. 锚点选择
+  out.tests.anchorAvailable = !!player.selectAnchor(followCam.getForward());
+
+  // 8. 相机防穿模：把玩家贴到墙角，检查相机不在任何建筑内
+  player.pos.set(target.x, 30, target.maxZ + 0.6);
+  followCam.update(1 / 60, player, baseInput());
+  const cp = g.camera.position;
+  let inside = 0;
+  for (const b of city.buildings) {
+    if (cp.y < b.h && cp.x > b.minX && cp.x < b.maxX && cp.z > b.minZ && cp.z < b.maxZ) inside++;
+  }
+  out.tests.cameraInsideBuildings = inside;
+
+  // 9. 挑战目标存在
+  out.tests.guidance = challenges.getGuidance(player);
+  out.tests.challengeTitle = challenges.currentDef.title;
+
+  // 10. 蛛网弹射 F
+  player.resetToStart();
+  followCam.yaw = 0;
+  step(1, { zipPressed: true });
+  out.tests.zipStart = { state: player.state, hasTarget: !!player.zip, cooldown: +player.zipCooldown.toFixed(2), speed: +player.totalSpeed.toFixed(1) };
+  step(90, {});
+  out.tests.zipEnd = { state: player.state, cooldown: +player.zipCooldown.toFixed(2), y: +player.pos.y.toFixed(1) };
+
+  // 11. 贴墙跑方向跟随镜头翻转
+  player.pos.set(target.x, 30, target.maxZ + 0.55);
+  player.vel.set(18, 5, 0);
+  player.state = 'wallrun'; player.grounded = false;
+  player.wall = { building: target, normal: new g.camera.position.constructor(0, 0, 1), along: 'z' };
+  player.wallTangent.set(1, 0, 0);
+  player.wallRunTimer = 2.6; player.wallLockTimer = 0;
+  followCam.yaw = -Math.PI * 0.5;
+  step(18, { moveZ: 1 });
+  const vx1 = player.vel.x;
+  followCam.yaw = Math.PI * 0.5;
+  step(60, { moveZ: 1 });
+  const vx2 = player.vel.x;
+  out.tests.wallrunDirection = { before: +vx1.toFixed(1), after: +vx2.toFixed(1), flipped: vx1 > 0 && vx2 < 0 };
+
+  // 12. 墙角顺势弹射
+  player.pos.set(target.x + target.w / 2 - 1.5, 30, target.maxZ + 0.55);
+  player.vel.set(18, 5, 0);
+  player.state = 'wallrun'; player.grounded = false;
+  player.wall = { building: target, normal: new g.camera.position.constructor(0, 0, 1), along: 'z' };
+  player.wallTangent.set(1, 0, 0);
+  player.wallRunTimer = 2.6; player.wallLockTimer = 0;
+  followCam.yaw = -Math.PI * 0.5;
+  step(12, { moveZ: 1 });
+  out.tests.cornerLaunch = { state: player.state, vy: +player.vel.y.toFixed(1), vz: +player.vel.z.toFixed(1) };
+
+  // 13. 镜头仰视不被强制抬到角色上方
+  player.resetToStart();
+  followCam.pitch = 0.65;
+  followCam.update(0.08, player, baseInput());
+  out.tests.cameraLookUp = { camY: +g.camera.position.y.toFixed(2), playerY: +player.pos.y.toFixed(2), belowPlayer: g.camera.position.y < player.pos.y + 1.55 };
+  followCam.pitch = -0.12;
+
+  // 14. 城市车流
+  const t0 = city.cars[0].t;
+  city.updateTraffic(0.5);
+  out.tests.traffic = { cars: city.cars.length, moved: +(city.cars[0].t - t0).toFixed(2) };
+
+  // 15. 目标指引光柱
+  out.tests.guideBeamVisible = challenges.guideBeam.visible;
+
+  // 16. 速度线与落地冲击环
+  player.vel.set(0, 0, 40);
+  g.effects.update(1 / 60, player);
+  g.effects.triggerLand();
+  g.effects.update(1 / 60, player);
+  out.tests.effects = { speedLines: g.effects.mesh.visible, landRing: g.effects.landRing.visible };
+
+  // 17. 路线挑战重开
+  challenges.restart();
+  out.tests.challengeRestart = { index: challenges.index, title: challenges.currentDef.title };
+  out.tests.records = { bestSpeed: Math.round(player.bestSpeed), bestCombo: player.bestCombo };
+
+  // 18. 操作方向一致性：鼠标右移 / 方向键右 / D 键 / 罗盘均朝屏幕右
+  player.resetToStart();
+  followCam.yaw = 0; followCam.pitch = 0;
+  followCam.dragging = true;
+  followCam.lastMouse = { x: 100, y: 100 };
+  const yawBefore = followCam.yaw;
+  document.dispatchEvent(new MouseEvent('mousemove', { clientX: 140, clientY: 100, movementX: 40 }));
+  const yawAfter = followCam.yaw;
+  followCam.dragging = false;
+  const mouseRight = followCam.getForward().x > 0.05;
+  followCam.yaw = 0;
+  followCam.update(0.1, player, { turnX: 1, turnY: 0 });
+  const arrowRight = followCam.getForward().x > 0.05;
+  followCam.yaw = 0;
+  player.resetToStart();
+  step(12, { moveX: 1 });
+  const dRight = player.vel.x > 0.5;
+  const fx = -Math.sin(followCam.yaw), fz = -Math.cos(followCam.yaw);
+  const rx = Math.cos(followCam.yaw), rz = -Math.sin(followCam.yaw);
+  const dx = rx * 10 + fx * 10, dz = rz * 10 + fz * 10;
+  const compassDeg = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz) * 180 / Math.PI;
+  out.tests.inputDirection = { yawBefore: +yawBefore.toFixed(3), yawAfter: +yawAfter.toFixed(3), mouseRight, arrowRight, dRight, compassDeg: +compassDeg.toFixed(1), ok: mouseRight && arrowRight && dRight && compassDeg > 40 && compassDeg < 50 };
+  return out;
+});
+
+console.log('=== 验证结果 ===');
+console.log(JSON.stringify(result, null, 2));
+console.log('=== 控制台错误 ===');
+console.log(errors.length ? errors.join('\n') : '无');
+
+// 冻结主循环并渲染摆荡画面
+await page.evaluate(() => {
+  const g = window.__game;
+  g.freeze = true;
+  g.player.resetToStart();
+  g.player.pos.set(38, 52, 152);
+  g.player.vel.set(0, 0, -22);
+  g.player.state = 'air'; g.player.grounded = false;
+  g.followCam.yaw = 0;
+  for (let i = 0; i < 34; i++) g.player.update(1 / 60, {
+    moveX: 0, moveZ: 1, sprint: true, swingHeld: true, swingPressed: i === 0,
+    swingReleased: false, jumpPressed: false, attachPressed: false, detachPressed: false,
+    cameraYaw: g.followCam.yaw, cameraForward3D: g.followCam.getForward(),
+  });
+  g.followCam.update(0.2, g.player, {});
+  g.hero.root.position.copy(g.player.pos);
+  g.hero.update({ dt: 1 / 60, state: g.player.state, speed: g.player.speed, velocity: g.player.vel, forward: g.player.facing, anchor: g.player.swing?.anchor });
+  g.hud.update(1 / 60, g.player, g.followCam, g.camera);
+  g.renderer.render(g.city.scene || window.__game.hero.root.parent, g.camera);
+});
+await page.screenshot({ path: path.join(ROOT, 'shot_v2_swing.png') });
+
+// 渲染贴墙疾跑画面
+await page.evaluate(() => {
+  const g = window.__game;
+  const b = g.city.buildings.find(x => x.isStart);
+  g.player.pos.set(b.x, 34, b.maxZ + 0.55);
+  g.player.vel.set(18, 5, 0);
+  g.player.state = 'wallrun';
+  g.player.wall = { building: b, normal: g.player.facing.clone().set(0, 0, 1), along: 'z' };
+  g.player.wallTangent.set(1, 0, 0);
+  g.followCam.yaw = -Math.PI * 0.5;
+  g.followCam.update(0.3, g.player, {});
+  g.hero.root.position.copy(g.player.pos);
+  g.hero.update({ dt: 1 / 60, state: 'wallrun', speed: 18, velocity: g.player.vel, forward: g.player.facing, wallNormal: g.player.wall.normal, wallTangent: g.player.wallTangent });
+  g.hud.update(1 / 60, g.player, g.followCam, g.camera);
+  g.renderer.render(g.hero.root.parent, g.camera);
+});
+await page.screenshot({ path: path.join(ROOT, 'shot_v2_wall.png') });
+
+// 渲染高速弹射 + 车流 + 速度线画面
+await page.evaluate(() => {
+  const g = window.__game;
+  const a = g.city.anchors.find(x => x.y > 65 && x.z < 120 && x.z > 20 && Math.abs(x.x) < 90);
+  g.player.resetToStart();
+  g.player.pos.set(38, 32, 190);
+  g.player.vel.set(0, 14, -45);
+  g.player.state = 'zip';
+  g.player.zip = { target: a ? a.pos.clone() : g.city.anchors[0].pos.clone(), time: 0.1 };
+  g.player.zipCooldown = 1.8;
+  g.followCam.yaw = 0;
+  g.followCam.pitch = -0.06;
+  g.city.updateTraffic(0.3);
+  g.effects.triggerLand();
+  g.effects.update(1 / 60, g.player);
+  g.followCam.update(0.25, g.player, {});
+  g.hero.root.position.copy(g.player.pos);
+  g.hero.update({ dt: 1 / 60, state: 'swing', speed: g.player.totalSpeed, velocity: g.player.vel, forward: g.player.facing, anchor: g.player.zip.target });
+  g.hud.update(1 / 60, g.player, g.followCam, g.camera);
+  g.renderer.render(g.hero.root.parent, g.camera);
+});
+await page.screenshot({ path: path.join(ROOT, 'shot_v3_zip.png') });
+
+await browser.close();
+server.close();

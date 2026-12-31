@@ -1,0 +1,282 @@
+import * as THREE from 'three';
+
+const STATE_INFO = {
+  ground:  { label: '地面奔跑', en: 'GROUND',    color: '#48e5f0', hints: [['WASD', '移动'], ['Shift', '冲刺'], ['Space', '跳跃'], ['右键/Q', '摆荡'], ['F', '弹射'], ['E', '贴墙']] },
+  air:     { label: '腾空飞行', en: 'AIRBORNE',  color: '#ffb65c', hints: [['WASD', '空中微调'], ['Shift', '俯冲加速'], ['右键/Q', '发射蛛网'], ['F', '弹射'], ['E', '贴近墙面']] },
+  wallrun: { label: '贴墙疾跑', en: 'WALL RUN',  color: '#7ef4ff', hints: [['W/S', '加速 / 减速'], ['Shift', '疾跑'], ['Space', '蹬墙跳'], ['E', '切换攀爬'], ['F', '弹射'], ['C', '脱离']] },
+  climb:   { label: '立面攀爬', en: 'CLIMBING',  color: '#7ef4ff', hints: [['W/S', '向上 / 向下'], ['A/D', '横向移动'], ['Shift', '加速攀爬'], ['E', '转贴墙跑'], ['F', '弹射'], ['Space', '蹬墙跳']] },
+  swing:   { label: '蛛网摆荡', en: 'SWINGING',  color: '#ffb65c', hints: [['W/Shift', '泵速加速'], ['A/D', '转向'], ['Space', '跃离释放'], ['松开', '顺势释放']] },
+  zip:     { label: '蛛网弹射', en: 'WEB ZIP',   color: '#7ef4ff', hints: [['自动', '高速牵引至锚点'], ['抵达', '顺势上扬跃离']] },
+};
+
+export class HUD {
+  constructor(city, challenges) {
+    this.city = city;
+    this.challenges = challenges;
+    this.el = {
+      hud: document.getElementById('hud'),
+      stateDot: document.getElementById('stateDot'),
+      stateLabel: document.getElementById('stateLabel'),
+      stateEn: document.getElementById('stateEn'),
+      speedVal: document.getElementById('speedVal'),
+      heightVal: document.getElementById('heightVal'),
+      scoreVal: document.getElementById('scoreVal'),
+      flowFill: document.getElementById('flowFill'),
+      comboText: document.getElementById('comboText'),
+      zipText: document.getElementById('zipText'),
+      recordText: document.getElementById('recordText'),
+      objectiveCompass: document.getElementById('objectiveCompass'),
+      compassArrow: document.getElementById('compassArrow'),
+      distanceText: document.getElementById('distanceText'),
+      challengeIndex: document.getElementById('challengeIndex'),
+      challengePoints: document.getElementById('challengePoints'),
+      challengeTitle: document.getElementById('challengeTitle'),
+      challengeDesc: document.getElementById('challengeDesc'),
+      challengeProgressFill: document.getElementById('challengeProgressFill'),
+      challengeSteps: document.getElementById('challengeSteps'),
+      anchorReticle: document.getElementById('anchorReticle'),
+      anchorReticleText: document.getElementById('anchorReticleText'),
+      worldMarkers: document.getElementById('worldMarkers'),
+      contextHints: document.getElementById('contextHints'),
+      toastStack: document.getElementById('toastStack'),
+      flash: document.getElementById('flash'),
+      minimap: document.getElementById('minimap'),
+    };
+    this.mapCtx = this.el.minimap.getContext('2d');
+    this.anchorTimer = 0;
+    this.panelTimer = 0;
+    this.lastAnchor = null;
+    this.markerPool = [];
+    this.audioCtx = null;
+  }
+
+  show() { this.el.hud.classList.remove('hidden'); }
+
+  unlockAudio() {
+    try {
+      if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
+    } catch (e) { /* 静音环境忽略 */ }
+  }
+
+  sound(type) {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = {
+      jump: [320, 520, 0.11, 'sine', 0.08],
+      walljump: [380, 680, 0.13, 'triangle', 0.09],
+      wallrun: [240, 420, 0.14, 'sawtooth', 0.04],
+      swingStart: [520, 880, 0.14, 'sine', 0.08],
+      swingRelease: [600, 340, 0.14, 'sine', 0.07],
+      checkpoint: [660, 990, 0.18, 'sine', 0.1],
+      beacon: [780, 1170, 0.22, 'sine', 0.09],
+      complete: [523, 1046, 0.42, 'triangle', 0.13],
+      zipStart: [420, 1180, 0.16, 'sawtooth', 0.05],
+      zipEnd: [760, 520, 0.13, 'sine', 0.06],
+      land: [140, 70, 0.12, 'triangle', 0.07],
+      noAnchor: [220, 180, 0.08, 'sine', 0.04],
+      mantle: [420, 620, 0.12, 'sine', 0.06],
+    };
+    const n = notes[type];
+    if (!n) return;
+    const [f0, f1, dur, wave, vol] = n;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  toast(text, kind = '') {
+    const d = document.createElement('div');
+    d.className = 'toast ' + kind;
+    d.textContent = text;
+    this.el.toastStack.appendChild(d);
+    setTimeout(() => {
+      d.style.opacity = '0';
+      d.style.transition = 'opacity 0.3s';
+      setTimeout(() => d.remove(), 320);
+    }, 2100);
+    while (this.el.toastStack.children.length > 3) this.el.toastStack.firstChild.remove();
+  }
+
+  flash() {
+    this.el.flash.classList.add('on');
+    setTimeout(() => this.el.flash.classList.remove('on'), 240);
+  }
+
+  update(dt, player, followCam, camera) {
+    const info = STATE_INFO[player.state] || STATE_INFO.ground;
+    this.el.stateDot.style.background = info.color;
+    this.el.stateDot.style.boxShadow = `0 0 10px ${info.color}`;
+    this.el.stateLabel.textContent = info.label;
+    this.el.stateEn.textContent = info.en;
+    this.el.speedVal.textContent = Math.round(player.totalSpeed * 3.6);
+    this.el.heightVal.textContent = Math.round(player.pos.y);
+    this.el.scoreVal.textContent = this.challenges.score;
+    this.el.flowFill.style.width = Math.round(player.flow * 100) + '%';
+    this.el.comboText.textContent = player.combo > 1
+      ? `连段 ×${player.combo} · 机动加成中`
+      : '连段 ×0 · 保持机动积累加成';
+    this.el.zipText.textContent = player.zipCooldown > 0.05
+      ? `F 蛛网弹射 · 冷却 ${player.zipCooldown.toFixed(1)}s`
+      : 'F 蛛网弹射 · 就绪';
+    this.el.zipText.classList.toggle('cooling', player.zipCooldown > 0.05);
+    this.el.recordText.textContent = `最高速 ${Math.round(player.bestSpeed)} km/h · 最高连段 ${player.bestCombo}`;
+
+    // 状态按键提示
+    if (this._hintState !== player.state) {
+      this._hintState = player.state;
+      this.el.contextHints.innerHTML = info.hints.map(([k, v]) => `<span><kbd>${k}</kbd>${v}</span>`).join('');
+    }
+
+    // 目标指引与罗盘
+    const guide = this.challenges.getGuidance(player);
+    if (guide) {
+      const dx = guide.pos.x - player.pos.x, dz = guide.pos.z - player.pos.z;
+      const dist = Math.hypot(dx, dz, guide.pos.y - player.pos.y);
+      const fx = -Math.sin(followCam.yaw), fz = -Math.cos(followCam.yaw);
+      const rx = Math.cos(followCam.yaw), rz = -Math.sin(followCam.yaw);
+      const angle = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz);
+      this.el.compassArrow.style.transform = `rotate(${(angle * 180 / Math.PI).toFixed(0)}deg)`;
+      this.el.objectiveCompass.textContent = `${guide.label} · 距目标`;
+      this.el.distanceText.textContent = `${Math.round(dist)} m`;
+    } else {
+      this.el.objectiveCompass.textContent = '自由探索 · 全部目标已完成';
+      this.el.distanceText.textContent = '—';
+    }
+
+    // 挑战面板（低频率刷新）
+    this.panelTimer -= dt;
+    if (this.panelTimer <= 0) {
+      this.panelTimer = 0.2;
+      const p = this.challenges.getPanelData();
+      this.el.challengeIndex.textContent = `路线挑战 ${p.index} / ${p.total}`;
+      this.el.challengePoints.textContent = p.points ? `+${p.points}` : 'FREE';
+      this.el.challengeTitle.textContent = p.title;
+      this.el.challengeDesc.textContent = p.desc;
+      this.el.challengeProgressFill.style.width = Math.round(p.progress * 100) + '%';
+      this.el.challengeSteps.innerHTML = p.steps.map(s =>
+        `<li class="${s.done ? 'done' : s.active ? 'active' : ''}"><span class="tick">✓</span>${s.label}</li>`
+      ).join('');
+    }
+
+    // 可摆荡锚点提示
+    this.anchorTimer -= dt;
+    if (this.anchorTimer <= 0) {
+      this.anchorTimer = 0.12;
+      this.lastAnchor = player.state === 'swing' ? null : player.selectAnchor(followCam.getForward());
+    }
+    if (this.lastAnchor || player.state === 'swing') {
+      this.el.anchorReticle.classList.remove('hidden');
+      this.el.anchorReticleText.textContent = player.state === 'swing' ? '摆荡中 · Space 跃离' : '可摆荡锚点 · 右键 / Q';
+    } else {
+      this.el.anchorReticle.classList.add('hidden');
+    }
+
+    this._updateWorldMarkers(player, camera, guide);
+    this._drawMinimap(player, followCam, guide);
+  }
+
+  _updateWorldMarkers(player, camera, guide) {
+    const items = [];
+    if (guide) items.push({ pos: guide.pos, label: `${guide.short} · ${Math.round(player.pos.distanceTo(guide.pos))}m`, cyan: guide.color === 'cyan' });
+    if (this.challenges.state && this.challenges.state.next < this.challenges.checkpoints.length) {
+      const cp = this.challenges.checkpoints[this.challenges.state.next];
+      if (!guide || cp.distanceTo(guide.pos) > 1) {
+        items.push({ pos: cp, label: '检查点', cyan: false });
+      }
+    }
+    const w = window.innerWidth, h = window.innerHeight;
+    const proj = new THREE.Vector3();
+    const camDir = camera.getWorldDirection(new THREE.Vector3());
+    const toMarker = new THREE.Vector3();
+    items.forEach((it, i) => {
+      let node = this.markerPool[i];
+      if (!node) {
+        node = document.createElement('div');
+        node.className = 'world-marker';
+        node.innerHTML = '<div class="diamond"></div><div class="label"></div>';
+        this.el.worldMarkers.appendChild(node);
+        this.markerPool[i] = node;
+      }
+      toMarker.copy(it.pos).sub(camera.position);
+      const behind = toMarker.dot(camDir) < 0;
+      proj.copy(it.pos).project(camera);
+      let x = (proj.x * 0.5 + 0.5) * w;
+      let y = (-proj.y * 0.5 + 0.5) * h;
+      if (behind) { x = w - x; y = h - 70; }
+      x = Math.max(40, Math.min(w - 40, x));
+      y = Math.max(70, Math.min(h - 90, y));
+      node.style.left = x + 'px';
+      node.style.top = y + 'px';
+      node.style.opacity = behind ? '0.6' : '1';
+      node.className = 'world-marker' + (it.cyan ? ' cyan' : '');
+      node.querySelector('.label').textContent = it.label;
+      node.style.display = '';
+    });
+    for (let i = items.length; i < this.markerPool.length; i++) {
+      this.markerPool[i].style.display = 'none';
+    }
+  }
+
+  _drawMinimap(player, followCam, guide) {
+    const ctx = this.mapCtx;
+    const W = 180, H = 180, cx = W / 2, cy = H / 2;
+    const scale = 0.42; // 约 215m 半径视野
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(4, 12, 24, 0.86)';
+    ctx.fillRect(0, 0, W, H);
+
+    // 网格道路
+    ctx.strokeStyle = 'rgba(80, 130, 170, 0.16)';
+    ctx.lineWidth = 1;
+    const pitch = 76 * scale;
+    const ox = (((38 - player.pos.x) % 76) + 76) % 76 * scale;
+    const oz = (((38 - player.pos.z) % 76) + 76) % 76 * scale;
+    for (let x = cx - ox; x < W; x += pitch) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = cy - oz; y < H; y += pitch) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // 建筑
+    ctx.fillStyle = 'rgba(64, 108, 150, 0.48)';
+    for (const b of this.city.buildings) {
+      const x = cx + (b.x - player.pos.x) * scale;
+      const y = cy + (b.z - player.pos.z) * scale;
+      const bw = b.w * scale, bd = b.d * scale;
+      if (x + bw < 0 || x - bw > W || y + bd < 0 || y - bd > H) continue;
+      ctx.fillRect(x - bw / 2, y - bd / 2, bw, bd);
+    }
+
+    // 探索信标 & 检查点
+    for (const p of this.challenges.getMapPoints()) {
+      const x = cx + (p.x - player.pos.x) * scale;
+      const y = cy + (p.z - player.pos.z) * scale;
+      if (x < 2 || x > W - 2 || y < 2 || y > H - 2) continue;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(x, y, p.size, 0, Math.PI * 2); ctx.fill();
+    }
+    if (guide) {
+      const x = cx + (guide.pos.x - player.pos.x) * scale;
+      const y = cy + (guide.pos.z - player.pos.z) * scale;
+      ctx.strokeStyle = guide.color === 'cyan' ? '#48e5f0' : '#ffb65c';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // 玩家箭头（朝向随相机 yaw）
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-followCam.yaw);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -7); ctx.lineTo(5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5, 6);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+}

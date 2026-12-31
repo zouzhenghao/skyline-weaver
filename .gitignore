@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.workbuddy/
+*.png
+*.miora
+.DS_Store

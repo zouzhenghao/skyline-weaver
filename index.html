@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="icon" href="data:," />
+  <title>天际缚影 · Skyline Weaver — 3D 开放城市动作原型</title>
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene"></canvas>
+
+    <!-- HUD -->
+    <div id="hud" class="hidden">
+      <div class="panel status-panel">
+        <div class="status-row">
+          <span id="stateDot" class="dot"></span>
+          <span id="stateLabel" class="state-name">地面奔跑</span>
+          <span id="stateEn" class="state-en">GROUND</span>
+        </div>
+        <div class="metrics">
+          <div class="metric"><strong id="speedVal">0</strong><span>km/h</span></div>
+          <div class="metric"><strong id="heightVal">0</strong><span>m 高度</span></div>
+          <div class="metric"><strong id="scoreVal">0</strong><span>探索分</span></div>
+        </div>
+        <div class="flow-bar"><div id="flowFill" class="flow-fill"></div></div>
+        <div id="comboText" class="combo-text">连段 ×0 · 保持机动</div>
+        <div id="zipText" class="zip-text">F 蛛网弹射 · 就绪</div>
+        <div id="recordText" class="combo-text">最高速 0 km/h · 最高连段 0</div>
+      </div>
+
+      <div class="compass-bar">
+        <div id="objectiveCompass" class="compass-text">目标指引 · 加载中</div>
+        <div id="compassArrow" class="compass-arrow">▲</div>
+        <div id="distanceText" class="distance-text">-- m</div>
+      </div>
+
+      <div class="panel challenge-panel">
+        <div class="challenge-head">
+          <span id="challengeIndex" class="kicker">路线挑战 1 / 6</span>
+          <span id="challengePoints" class="points">+100</span>
+        </div>
+        <h2 id="challengeTitle">登上任意屋顶</h2>
+        <p id="challengeDesc">冲向建筑立面自动吸附，沿墙攀爬或贴墙奔跑上屋顶</p>
+        <div class="progress-track"><div id="challengeProgressFill" class="progress-fill"></div></div>
+        <ul id="challengeSteps" class="challenge-steps"></ul>
+      </div>
+
+      <div id="anchorReticle" class="anchor-reticle hidden">
+        <div class="reticle-diamond"></div>
+        <div id="anchorReticleText" class="reticle-label">可摆荡锚点</div>
+      </div>
+
+      <div id="worldMarkers" class="world-markers"></div>
+
+      <div class="panel minimap-panel">
+        <canvas id="minimap" width="180" height="180"></canvas>
+        <div class="minimap-caption">城市雷达 · 150m</div>
+      </div>
+
+      <div id="contextHints" class="context-hints"></div>
+      <div id="toastStack" class="toast-stack"></div>
+      <div id="flash" class="flash"></div>
+    </div>
+
+    <!-- 开始界面 -->
+    <div id="startOverlay" class="overlay">
+      <div class="modal">
+        <div class="kicker">OPEN CITY · ACTION PROTOTYPE</div>
+        <h1>天际缚影</h1>
+        <div class="subtitle">SKYLINE WEAVER</div>
+        <p class="lead">在高楼立面吸附、攀爬与贴墙飞奔，于楼宇间甩出蛛网摆荡并顺势跃离。<br/>整座城市自由探索，六段路线挑战等你串联。</p>
+        <div class="controls">
+          <div><kbd>W A S D</kbd><span>移动 / 攀爬 / 贴墙加速</span></div>
+          <div><kbd>鼠标</kbd><span>视角转向（也可拖拽 / 方向键）</span></div>
+          <div><kbd>Shift</kbd><span>冲刺 / 空中俯冲 / 摆荡加速</span></div>
+          <div><kbd>Space</kbd><span>跳跃 / 蹬墙跳 / 摆荡跃离</span></div>
+          <div><kbd>右键 / Q</kbd><span>按住发射蛛网摆荡，松开释放</span></div>
+          <div><kbd>E</kbd><span>主动吸附 / 切换攀爬</span></div>
+          <div><kbd>F</kbd><span>向高处锚点蛛网弹射</span></div>
+          <div><kbd>C</kbd><span>脱离墙面</span></div>
+          <div><kbd>R / T</kbd><span>重置位置 / 重开挑战</span></div>
+          <div><kbd>Esc</kbd><span>暂停 / 释放鼠标</span></div>
+        </div>
+        <button id="startBtn" class="primary-btn">进入城市</button>
+        <div class="tip">提示：高速冲向建筑即可自动贴墙；摆荡时看准前方高处的青色锚点，连续释放能叠加速度</div>
+      </div>
+    </div>
+
+    <!-- 暂停 -->
+    <div id="pauseOverlay" class="overlay hidden">
+      <div class="modal pause-modal">
+        <div class="kicker">已暂停</div>
+        <h2>点击继续飞檐走壁</h2>
+        <p class="lead">WASD 移动 · Shift 冲刺 · Space 跳跃 / 蹬墙跳 · 右键或 Q 摆荡 · F 弹射 · E 贴墙 · C 脱离 · R 重置 · T 重开挑战</p>
+        <button id="resumeBtn" class="primary-btn">继续</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
