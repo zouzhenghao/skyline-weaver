@@ -46,7 +46,7 @@ await page.screenshot({ path: path.join(ROOT, 'shot_v2_play.png') });
 // 基础信息与状态机测试
 const result = await page.evaluate(() => {
   const g = window.__game;
-  const { player, city, followCam, challenges } = g;
+  const { player, city, followCam, challenges, hud } = g;
   const out = { buildings: city.buildings.length, anchors: city.anchors.length, tests: {} };
   const baseInput = (o = {}) => ({
     moveX: 0, moveZ: 0, sprint: false, swingHeld: false,
@@ -211,6 +211,158 @@ const result = await page.evaluate(() => {
   const dx = rx * 10 + fx * 10, dz = rz * 10 + fz * 10;
   const compassDeg = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz) * 180 / Math.PI;
   out.tests.inputDirection = { yawBefore: +yawBefore.toFixed(3), yawAfter: +yawAfter.toFixed(3), mouseRight, arrowRight, dRight, compassDeg: +compassDeg.toFixed(1), ok: mouseRight && arrowRight && dRight && compassDeg > 40 && compassDeg < 50 };
+
+  // 19. 屋顶垂直扫掠着陆（高速下落不被误判成侧面碰撞弹出）+ 高空硬着陆
+  const roof = city.buildings.find(b => !b.isStart && b.h > 25 && b.h < 50);
+  player.resetToStart();
+  player.pos.set(roof.x, roof.h + 30, roof.z);
+  player.vel.set(0, -70, 0);
+  player.state = 'air'; player.grounded = false; player.wall = null; player.wallLockTimer = 0;
+  player.fallStartY = roof.h + 30;
+  const hard0 = player.stats.hardLandings;
+  step(180, {});
+  out.tests.roofSweepLanding = {
+    state: player.state, y: +player.pos.y.toFixed(2), expected: roof.h,
+    hardLanding: player.stats.hardLandings > hard0,
+    ok: Math.abs(player.pos.y - roof.h) < 0.1 && player.state === 'ground' &&
+      player.pos.x > roof.minX && player.pos.x < roof.maxX &&
+      player.pos.z > roof.minZ && player.pos.z < roof.maxZ && player.stats.hardLandings > hard0,
+  };
+
+  // 20. 跳跃缓冲：落地前 0.1s 按跳，着地瞬间自动起跳
+  player.resetToStart();
+  player.pos.y = 0.8; player.vel.set(0, -6, 0);
+  player.state = 'air'; player.grounded = false; player.airTime = 0.5;
+  const jb0 = player.stats.jumps;
+  step(1, { jumpPressed: true });
+  step(20, {});
+  out.tests.jumpBuffer = {
+    jumps: player.stats.jumps - jb0, state: player.state, vy: +player.vel.y.toFixed(1),
+    ok: player.stats.jumps > jb0 && player.state === 'air' && player.vel.y > 3,
+  };
+
+  // 21. 土狼时间：离开屋顶边缘后短时间仍可起跳
+  player.resetToStart();
+  player.pos.y += 0.5; player.vel.set(0, -1, 0);
+  player.state = 'air'; player.grounded = false; player.coyoteTimer = 0.12;
+  const cj0 = player.stats.coyoteJumps;
+  step(1, { jumpPressed: true });
+  out.tests.coyoteJump = {
+    jumps: player.stats.coyoteJumps - cj0, vy: +player.vel.y.toFixed(1),
+    ok: player.stats.coyoteJumps > cj0 && player.vel.y > 10,
+  };
+
+  // 22. 可变跳高：长按 Space 明显高于轻点
+  player.resetToStart();
+  step(1, { jumpPressed: true, jumpHeld: true });
+  let maxHold = player.pos.y;
+  for (let i = 0; i < 40; i++) { step(1, { jumpHeld: true }); maxHold = Math.max(maxHold, player.pos.y); }
+  player.resetToStart();
+  step(1, { jumpPressed: true, jumpHeld: false });
+  let maxTap = player.pos.y;
+  for (let i = 0; i < 40; i++) { step(1, { jumpHeld: false }); maxTap = Math.max(maxTap, player.pos.y); }
+  out.tests.variableJump = { hold: +maxHold.toFixed(2), tap: +maxTap.toFixed(2), ok: maxHold > maxTap + 2 };
+
+  // 23. 超速动量保留：40 m/s 空中按 W 不被强行拉低到 22.5
+  player.resetToStart();
+  player.pos.set(0, 60, 140);
+  player.vel.set(0, 4, -40);
+  player.state = 'air'; player.grounded = false; player.wall = null; player.wallLockTimer = 0;
+  followCam.yaw = 0;
+  step(20, { moveZ: 1 });
+  out.tests.momentumAir = { speed: +player.speed.toFixed(1), ok: player.speed > 30 };
+
+  // 24/25. 贴墙跑垂直控制：默认巡航不强制冲顶，Shift+W 主动冲升
+  const setupWall = () => {
+    player.resetToStart();
+    player.pos.set(target.x, 20, target.maxZ + 0.55);
+    player.vel.set(18, 2, 0);
+    player.state = 'wallrun'; player.grounded = false;
+    player.wall = { building: target, normal: new g.camera.position.constructor(0, 0, 1), along: 'z' };
+    player.wallTangent.set(1, 0, 0);
+    player.wallRunTimer = 2.6; player.wallLockTimer = 0; player.wallCamSign = 1;
+    followCam.yaw = -Math.PI * 0.5;
+  };
+  setupWall();
+  step(60, { moveZ: 1 });
+  const cruiseRise = player.pos.y - 20;
+  setupWall();
+  step(60, { moveZ: 1, sprint: true });
+  const boostRise = player.pos.y - 20;
+  out.tests.wallrunVertical = {
+    cruise: +cruiseRise.toFixed(1), boost: +boostRise.toFixed(1),
+    ok: cruiseRise < 4 && boostRise > cruiseRise + 3,
+  };
+
+  // 26. 摆荡收绳加速
+  player.resetToStart(); followCam.yaw = 0;
+  step(1, { swingPressed: true, swingHeld: true, moveZ: 1 });
+  const rope0 = player.swing ? player.swing.length : 0;
+  step(40, { swingHeld: true, moveZ: 1, sprint: true });
+  const rope1 = player.swing ? player.swing.length : null;
+  out.tests.swingReel = {
+    before: +rope0.toFixed(1), after: rope1 ? +rope1.toFixed(1) : null,
+    ok: rope1 !== null && rope1 < rope0 - 1.5,
+  };
+
+  // 27. 完美跃离：过最低点且径向速度低时松手
+  player.resetToStart(); followCam.yaw = 0;
+  step(1, { swingPressed: true, swingHeld: true, moveZ: 1 });
+  const pr0 = player.stats.perfectReleases;
+  if (player.swing) {
+    player.swing.time = 0.8;
+    player.swing.radial = 0.2;
+    player.pos.y = 30;
+    player.vel.set(0, 0, -35);
+    step(1, { swingHeld: false, swingReleased: true });
+  }
+  out.tests.perfectRelease = { count: player.stats.perfectReleases - pr0, ok: player.stats.perfectReleases > pr0 };
+
+  // 28. Zip 与 Swing 同帧互斥，不残留双状态
+  player.resetToStart(); followCam.yaw = 0;
+  step(1, { zipPressed: true, swingPressed: true });
+  out.tests.zipSwingMutex = {
+    state: player.state, hasZip: !!player.zip, hasSwing: !!player.swing,
+    ok: player.state === 'zip' && !!player.zip && !player.swing,
+  };
+
+  // 29. 固定子步：不同帧率下相同输入轨迹一致
+  const runPath = (dt, frames) => {
+    player.resetToStart(); followCam.yaw = 0;
+    for (let i = 0; i < frames; i++) player.update(dt, {
+      moveX: 0, moveZ: 1, sprint: true, swingHeld: false, jumpPressed: false,
+      swingPressed: false, swingReleased: false, attachPressed: false,
+      detachPressed: false, zipPressed: false, cameraYaw: 0, cameraForward3D: followCam.getForward(),
+    });
+    return player.pos.clone();
+  };
+  const p60 = runPath(1 / 60, 60);
+  const p30 = runPath(1 / 30, 30);
+  out.tests.fixedStep = { delta: +p60.distanceTo(p30).toFixed(2), ok: p60.distanceTo(p30) < 1.5 };
+
+  // 30. 物理遥测面板
+  const panelHidden0 = document.getElementById('physicsPanel').classList.contains('hidden');
+  hud.togglePhysicsPanel();
+  const panelShown = !document.getElementById('physicsPanel').classList.contains('hidden');
+  hud.updatePhysicsPanel(0.016, player);
+  const telemetry = document.getElementById('physicsText').textContent;
+  hud.togglePhysicsPanel();
+  out.tests.physicsPanel = { toggled: panelHidden0 && panelShown, hasTelemetry: telemetry.includes('子步') && telemetry.includes('土狼'), ok: panelHidden0 && panelShown && telemetry.includes('子步') };
+
+  // 31. 俯冲动量转化：高速下坠撞墙后水平速度获得额外提升
+  player.resetToStart();
+  player.pos.set(target.x, 40, target.maxZ + 2.0);
+  player.vel.set(0, -30, -20);
+  player.state = 'air'; player.grounded = false; player.wall = null; player.wallLockTimer = 0;
+  followCam.yaw = 0;
+  step(10, {});
+  out.tests.diveConvert = {
+    state: player.state, speed: +player.speed.toFixed(1),
+    ok: player.state === 'wallrun' && player.speed > 24,
+  };
+
+  const checks = Object.entries(out.tests).filter(([, v]) => v && typeof v === 'object' && 'ok' in v);
+  out.summary = { total: checks.length, passed: checks.filter(([, v]) => v.ok).length, failed: checks.filter(([, v]) => !v.ok).map(([k]) => k) };
   return out;
 });
 

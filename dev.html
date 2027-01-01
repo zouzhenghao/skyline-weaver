@@ -59,6 +59,10 @@
       </div>
 
       <div id="contextHints" class="context-hints"></div>
+      <div id="physicsPanel" class="panel physics-panel hidden">
+        <div class="kicker">PHYSICS TELEMETRY · P</div>
+        <pre id="physicsText"></pre>
+      </div>
       <div id="toastStack" class="toast-stack"></div>
       <div id="flash" class="flash"></div>
     </div>
@@ -73,17 +77,17 @@
         <div class="controls">
           <div><kbd>W A S D</kbd><span>移动 / 攀爬 / 贴墙加速</span></div>
           <div><kbd>鼠标</kbd><span>视角转向（也可拖拽 / 方向键）</span></div>
-          <div><kbd>Shift</kbd><span>冲刺 / 空中俯冲 / 摆荡加速</span></div>
-          <div><kbd>Space</kbd><span>跳跃 / 蹬墙跳 / 摆荡跃离</span></div>
-          <div><kbd>右键 / Q</kbd><span>按住发射蛛网摆荡，松开释放</span></div>
+          <div><kbd>Shift</kbd><span>冲刺 / 俯冲 / 摆荡收绳加速</span></div>
+          <div><kbd>Space</kbd><span>跳跃（长按更高）/ 蹬墙跳 / 跃离</span></div>
+          <div><kbd>右键 / Q</kbd><span>按住摆荡，W 收绳 / S 放绳，松开释放</span></div>
           <div><kbd>E</kbd><span>主动吸附 / 切换攀爬</span></div>
           <div><kbd>F</kbd><span>向高处锚点蛛网弹射</span></div>
           <div><kbd>C</kbd><span>脱离墙面</span></div>
           <div><kbd>R / T</kbd><span>重置位置 / 重开挑战</span></div>
-          <div><kbd>Esc</kbd><span>暂停 / 释放鼠标</span></div>
+          <div><kbd>P / Esc</kbd><span>物理遥测 / 暂停</span></div>
         </div>
         <button id="startBtn" class="primary-btn">进入城市</button>
-        <div class="tip">提示：高速冲向建筑即可自动贴墙；摆荡时看准前方高处的青色锚点，连续释放能叠加速度</div>
+        <div class="tip">提示：高速冲向建筑自动贴墙，Shift+W 贴墙冲升；摆荡过最低点松手可触发「完美跃离」</div>
       </div>
     </div>
 
@@ -92,7 +96,7 @@
       <div class="modal pause-modal">
         <div class="kicker">已暂停</div>
         <h2>点击继续飞檐走壁</h2>
-        <p class="lead">WASD 移动 · Shift 冲刺 · Space 跳跃 / 蹬墙跳 · 右键或 Q 摆荡 · F 弹射 · E 贴墙 · C 脱离 · R 重置 · T 重开挑战</p>
+        <p class="lead">WASD 移动 · Shift 冲刺 · Space 跳跃 / 蹬墙跳 · 右键或 Q 摆荡（W 收绳）· F 弹射 · E 贴墙 · C 脱离 · R 重置 · T 重开挑战 · P 物理遥测</p>
         <button id="resumeBtn" class="primary-btn">继续</button>
       </div>
     </div>

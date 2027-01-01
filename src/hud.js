@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 
 const STATE_INFO = {
-  ground:  { label: '地面奔跑', en: 'GROUND',    color: '#48e5f0', hints: [['WASD', '移动'], ['Shift', '冲刺'], ['Space', '跳跃'], ['右键/Q', '摆荡'], ['F', '弹射'], ['E', '贴墙']] },
-  air:     { label: '腾空飞行', en: 'AIRBORNE',  color: '#ffb65c', hints: [['WASD', '空中微调'], ['Shift', '俯冲加速'], ['右键/Q', '发射蛛网'], ['F', '弹射'], ['E', '贴近墙面']] },
-  wallrun: { label: '贴墙疾跑', en: 'WALL RUN',  color: '#7ef4ff', hints: [['W/S', '加速 / 减速'], ['Shift', '疾跑'], ['Space', '蹬墙跳'], ['E', '切换攀爬'], ['F', '弹射'], ['C', '脱离']] },
+  ground:  { label: '地面奔跑', en: 'GROUND',    color: '#48e5f0', hints: [['WASD', '移动'], ['Shift', '冲刺'], ['Space', '长按高跳'], ['右键/Q', '摆荡'], ['F', '弹射'], ['E', '贴墙']] },
+  air:     { label: '腾空飞行', en: 'AIRBORNE',  color: '#ffb65c', hints: [['WASD', '惯性微调'], ['Shift', '俯冲蓄速'], ['右键/Q', '发射蛛网'], ['F', '弹射'], ['E', '贴近墙面']] },
+  wallrun: { label: '贴墙疾跑', en: 'WALL RUN',  color: '#7ef4ff', hints: [['W/S', '加速 / 折返'], ['Shift+W', '冲升登顶'], ['Space', '蹬墙跳'], ['E', '切换攀爬'], ['F', '弹射'], ['C', '脱离']] },
   climb:   { label: '立面攀爬', en: 'CLIMBING',  color: '#7ef4ff', hints: [['W/S', '向上 / 向下'], ['A/D', '横向移动'], ['Shift', '加速攀爬'], ['E', '转贴墙跑'], ['F', '弹射'], ['Space', '蹬墙跳']] },
-  swing:   { label: '蛛网摆荡', en: 'SWINGING',  color: '#ffb65c', hints: [['W/Shift', '泵速加速'], ['A/D', '转向'], ['Space', '跃离释放'], ['松开', '顺势释放']] },
+  swing:   { label: '蛛网摆荡', en: 'SWINGING',  color: '#ffb65c', hints: [['W/Shift', '泵速收绳'], ['S', '放绳制动'], ['A/D', '转向'], ['Space', '跃离释放'], ['最低点松开', '完美跃离']] },
   zip:     { label: '蛛网弹射', en: 'WEB ZIP',   color: '#7ef4ff', hints: [['自动', '高速牵引至锚点'], ['抵达', '顺势上扬跃离']] },
 };
 
@@ -41,16 +41,50 @@ export class HUD {
       toastStack: document.getElementById('toastStack'),
       flash: document.getElementById('flash'),
       minimap: document.getElementById('minimap'),
+      physicsPanel: document.getElementById('physicsPanel'),
+      physicsText: document.getElementById('physicsText'),
     };
     this.mapCtx = this.el.minimap.getContext('2d');
     this.anchorTimer = 0;
     this.panelTimer = 0;
+    this.debugTimer = 0;
+    this.fps = 60;
+    this.physicsDebug = false;
     this.lastAnchor = null;
     this.markerPool = [];
     this.audioCtx = null;
   }
 
   show() { this.el.hud.classList.remove('hidden'); }
+
+  togglePhysicsPanel() {
+    this.physicsDebug = !this.physicsDebug;
+    this.el.physicsPanel.classList.toggle('hidden', !this.physicsDebug);
+    return this.physicsDebug;
+  }
+
+  updatePhysicsPanel(dt, player) {
+    if (!this.physicsDebug) return;
+    this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.12;
+    this.debugTimer -= dt;
+    if (this.debugTimer > 0) return;
+    this.debugTimer = 0.06;
+    const f = (v) => v.toFixed(1).padStart(6);
+    const lines = [
+      `FPS ${Math.round(this.fps)}  子步 ${String(player.lastSubsteps).padStart(2)} / 120Hz`,
+      `STATE ${player.state.toUpperCase()}`,
+      `水平速度 ${f(player.speed)} m/s`,
+      `垂直速度 ${f(player.vel.y)} m/s`,
+      `位置 ${f(player.pos.x)} ${f(player.pos.y)} ${f(player.pos.z)}`,
+      `跳跃缓冲 ${f(player.jumpBufferTimer)}  土狼 ${f(player.coyoteTimer)}`,
+      `落地缓冲 ${f(player.landRecoveryTimer)}  滞空 ${f(player.airTime)}`,
+      `贴墙计时 ${f(player.wallRunTimer)}  连段 ×${player.combo}`,
+    ];
+    if (player.swing) lines.push(`绳长 ${f(player.swing.length)}  径向 ${f(player.swing.radial)}  ${f(player.swing.time)}s`);
+    if (player.wall) lines.push(`墙面 ${player.wall.along}  法线 ${player.wall.normal.x},${player.wall.normal.z}`);
+    lines.push(`完美跃离 ${player.stats.perfectReleases}  土狼跳 ${player.stats.coyoteJumps}`);
+    this.el.physicsText.textContent = lines.join('\n');
+  }
 
   unlockAudio() {
     try {
@@ -74,7 +108,10 @@ export class HUD {
       complete: [523, 1046, 0.42, 'triangle', 0.13],
       zipStart: [420, 1180, 0.16, 'sawtooth', 0.05],
       zipEnd: [760, 520, 0.13, 'sine', 0.06],
+      diveConvert: [300, 920, 0.16, 'sawtooth', 0.06],
       land: [140, 70, 0.12, 'triangle', 0.07],
+      hardLanding: [110, 45, 0.2, 'triangle', 0.1],
+      perfectRelease: [780, 1320, 0.2, 'sine', 0.09],
       noAnchor: [220, 180, 0.08, 'sine', 0.04],
       mantle: [420, 620, 0.12, 'sine', 0.06],
     };

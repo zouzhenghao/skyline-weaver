@@ -1,13 +1,13 @@
 {
   "name": "skyline-weaver",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "天际缚影 Skyline Weaver · 3D 开放城市飞檐走壁动作游戏原型",
   "type": "module",
   "license": "MIT",
   "author": "zzh",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
+    "build": "vite build && node -e \"require('node:fs').renameSync('dist/dev.html','dist/index.html')\"",
     "sync": "npm run build && node -e \"require('node:fs').copyFileSync('dist/index.html','index.html')\"",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node verify.mjs"

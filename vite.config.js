@@ -7,5 +7,6 @@ export default defineConfig({
     target: 'es2020',
     assetsInlineLimit: 100000000,
     cssCodeSplit: false,
+    rollupOptions: { input: 'dev.html' },
   },
 });

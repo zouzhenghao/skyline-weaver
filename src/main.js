@@ -33,6 +33,8 @@ const TRICKS = {
   cornerLaunch: ['墙角弹射', 20],
   zipEnd: ['蛛网弹射', 15],
   dive: ['极限俯冲', 15],
+  diveConvert: ['俯冲动量转化', 20],
+  hardLanding: ['极限落地', 25],
 };
 
 function onPlayerEvent(type, data) {
@@ -50,9 +52,19 @@ function onPlayerEvent(type, data) {
     followCam.addShake(Math.min(0.5, (data.impact || 0) / 45));
     effects.triggerLand();
     if (data.impact > 16) hud.toast('稳稳落地', '');
+  } else if (type === 'jump' && data.coyote) {
+    hud.toast('土狼跳  +10', 'gold');
+    challenges.hooks.addScore(10);
+  } else if (type === 'walljump' && data.chain) {
+    hud.toast('双墙连跳  +15', 'gold');
+    challenges.hooks.addScore(15);
   } else if (type === 'swingStart' && data.chain) {
     hud.toast('完美衔接摆荡！  +25', 'gold');
     challenges.hooks.addScore(25);
+  } else if (type === 'swingRelease' && data.perfect) {
+    hud.sound('perfectRelease');
+    hud.toast('完美跃离  +30', 'gold');
+    challenges.hooks.addScore(30);
   } else if (type === 'swingRelease' && data.speed > 35) {
     if (!onPlayerEvent._lastFast || now - onPlayerEvent._lastFast > 1200) {
       onPlayerEvent._lastFast = now;
@@ -84,7 +96,7 @@ const keys = new Set();
 const edges = {
   jumpPressed: false, swingPressed: false, swingReleased: false,
   attachPressed: false, detachPressed: false, resetPressed: false,
-  zipPressed: false, restartPressed: false,
+  zipPressed: false, restartPressed: false, debugPressed: false,
 };
 let swingHeld = false;
 let playing = false;
@@ -95,7 +107,8 @@ const pauseOverlay = document.getElementById('pauseOverlay');
 
 function requestLock() {
   try {
-    if (canvas.requestPointerLock) canvas.requestPointerLock();
+    const p = canvas.requestPointerLock && canvas.requestPointerLock();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
   } catch (e) { /* 无头或受限环境忽略 */ }
 }
 
@@ -166,6 +179,7 @@ window.addEventListener('keydown', (e) => {
     if (code === 'KeyR') edges.resetPressed = true;
     if (code === 'KeyF') edges.zipPressed = true;
     if (code === 'KeyT') edges.restartPressed = true;
+    if (code === 'KeyP') edges.debugPressed = true;
   }
   keys.add(code);
 });
@@ -191,6 +205,7 @@ function buildInput() {
   const input = {
     moveX, moveZ,
     sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    jumpHeld: keys.has('Space'),
     swingHeld,
     cameraYaw: followCam.yaw,
     cameraForward3D: followCam.getForward(),
@@ -223,6 +238,7 @@ function frame(now) {
       hud.toast('已回到起始屋顶', '');
     }
     if (input.restartPressed) challenges.restart();
+    if (input.debugPressed) hud.togglePhysicsPanel();
     player.update(dt, input);
     followCam.update(dt, player, input);
 
@@ -242,6 +258,7 @@ function frame(now) {
     challenges.update(dt, player, elapsed);
     effects.update(dt, player);
     hud.update(dt, player, followCam, camera);
+    hud.updatePhysicsPanel(dt, player);
 
     if (player.combo >= 4 && player.combo !== lastCombo) {
       challenges.score += 10;
