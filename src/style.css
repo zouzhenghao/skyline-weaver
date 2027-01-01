@@ -247,6 +247,10 @@ html, body { overscroll-behavior: none; }
 
 body.is-touch .controls.is-desktop { display: none; }
 body.is-touch .controls.is-mobile { display: grid; }
+.controls.is-mobile { display: none; }
+body.is-touch .tip.is-desktop { display: none; }
+.tip.is-mobile { display: none; }
+body.is-touch .tip.is-mobile { display: block; }
 
 /* ---------- 触屏 HUD 紧凑布局 ---------- */
 body.is-touch .status-panel {
