@@ -224,6 +224,20 @@ export class ChallengeManager {
         stepStates: (s) => [s.done],
       },
       {
+        title: '滑翔大师',
+        desc: '从高处跃下按 X 展开滑翔翼，单次滑翔跨越 60 米',
+        points: 220,
+        steps: ['单次滑翔 60 m'],
+        ring: null,
+        onEvent: (type, data, s) => {
+          if (type === 'glideEnd' && data.distance > (s.best || 0)) s.best = data.distance;
+        },
+        check: (player, s) => (s.best || 0) >= 60,
+        progress: (s) => Math.min(1, (s.best || 0) / 60),
+        stepStates: (s) => [(s.best || 0) >= 60],
+        stepLabels: (s) => [`单次滑翔 ${Math.round(s.best || 0)} / 60 m`],
+      },
+      {
         title: '信标猎人',
         desc: '收集 5 枚屋顶探索信标，跟随青色光柱逐一点亮全城高点',
         points: 200,
@@ -250,6 +264,7 @@ export class ChallengeManager {
       count: 0,
       runs: 0,
       jumps: 0,
+      best: 0,
       timeLeft: def.title === '天际竞速' ? 50 : 0,
     };
     this.hasTimer = def.title === '天际竞速';
@@ -333,6 +348,7 @@ export class ChallengeManager {
         this.hooks.addScore(25);
         this.hooks.sound('beacon');
         this.hooks.toast('发现探索信标  +25', '');
+        if (this.hooks.pop) this.hooks.pop(b.pos);
       }
     }
 
@@ -405,7 +421,7 @@ export class ChallengeManager {
     if (this.state.next < this.checkpoints.length) {
       return { pos: this.checkpoints[this.state.next], label: '穿越检查点', short: '检查点', color: 'gold' };
     }
-    if (def.title === '摆荡连段' || def.title === '立面穿行') {
+    if (def.title === '滑翔大师' || def.title === '摆荡连段' || def.title === '立面穿行') {
       const b = this._closestBuilding(player.pos.x + 45, player.pos.z - 45);
       return { pos: V(b.x, b.h + 4, b.z), label: '寻找机动路线', short: '机动区', color: 'cyan' };
     }

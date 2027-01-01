@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 const STATE_INFO = {
   ground:  { label: '地面奔跑', en: 'GROUND',    color: '#48e5f0', hints: [['WASD', '移动'], ['Shift', '冲刺'], ['Space', '长按高跳'], ['右键/Q', '摆荡'], ['F', '弹射'], ['E', '贴墙']] },
-  air:     { label: '腾空飞行', en: 'AIRBORNE',  color: '#ffb65c', hints: [['WASD', '惯性微调'], ['Shift', '俯冲蓄速'], ['右键/Q', '发射蛛网'], ['F', '弹射'], ['E', '贴近墙面']] },
+  air:     { label: '腾空飞行', en: 'AIRBORNE',  color: '#ffb65c', hints: [['WASD', '惯性微调'], ['Shift', '俯冲蓄速'], ['X', '展开滑翔翼'], ['右键/Q', '发射蛛网'], ['F', '弹射'], ['E', '贴近墙面']] },
   wallrun: { label: '贴墙疾跑', en: 'WALL RUN',  color: '#7ef4ff', hints: [['W/S', '加速 / 折返'], ['Shift+W', '冲升登顶'], ['Space', '蹬墙跳'], ['E', '切换攀爬'], ['F', '弹射'], ['C', '脱离']] },
   climb:   { label: '立面攀爬', en: 'CLIMBING',  color: '#7ef4ff', hints: [['W/S', '向上 / 向下'], ['A/D', '横向移动'], ['Shift', '加速攀爬'], ['E', '转贴墙跑'], ['F', '弹射'], ['Space', '蹬墙跳']] },
   swing:   { label: '蛛网摆荡', en: 'SWINGING',  color: '#ffb65c', hints: [['W/Shift', '泵速收绳'], ['S', '放绳制动'], ['A/D', '转向'], ['Space', '跃离释放'], ['最低点松开', '完美跃离']] },
@@ -53,6 +53,10 @@ export class HUD {
     this.lastAnchor = null;
     this.markerPool = [];
     this.audioCtx = null;
+    this.muted = false;
+    this.windSource = null;
+    this.windFilter = null;
+    this.windGain = null;
   }
 
   show() { this.el.hud.classList.remove('hidden'); }
@@ -90,12 +94,55 @@ export class HUD {
     try {
       if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
+      this._initWind();
     } catch (e) { /* 静音环境忽略 */ }
   }
 
-  sound(type) {
+  /** 风声环境音：白噪声 + 低通滤波，音量与频率随速度变化 */
+  _initWind() {
     const ctx = this.audioCtx;
-    if (!ctx) return;
+    if (!ctx || this.windSource) return;
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 220;
+    filter.Q.value = 0.7;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start();
+    this.windSource = src;
+    this.windFilter = filter;
+    this.windGain = gain;
+  }
+
+  /** 每帧更新风声：速度越高越响越尖 */
+  updateWind(speed) {
+    const ctx = this.audioCtx;
+    if (!ctx || !this.windGain) return;
+    const now = ctx.currentTime;
+    const target = (this.muted || document.hidden) ? 0 : THREE.MathUtils.clamp((speed - 7) / 46, 0, 0.15);
+    this.windGain.gain.setTargetAtTime(target, now, 0.12);
+    this.windFilter.frequency.setTargetAtTime(200 + Math.min(speed, 60) * 32, now, 0.15);
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.muted && this.windGain && this.audioCtx) {
+      this.windGain.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.05);
+    }
+    return this.muted;
+  }
+
+  sound(type, pitch = 1) {
+    const ctx = this.audioCtx;
+    if (!ctx || this.muted) return;
     const now = ctx.currentTime;
     const notes = {
       jump: [320, 520, 0.11, 'sine', 0.08],
@@ -108,6 +155,9 @@ export class HUD {
       complete: [523, 1046, 0.42, 'triangle', 0.13],
       zipStart: [420, 1180, 0.16, 'sawtooth', 0.05],
       zipEnd: [760, 520, 0.13, 'sine', 0.06],
+      glideStart: [320, 560, 0.18, 'sine', 0.06],
+      glideEnd: [480, 240, 0.14, 'sine', 0.05],
+      combo: [500, 700, 0.1, 'triangle', 0.07],
       diveConvert: [300, 920, 0.16, 'sawtooth', 0.06],
       land: [140, 70, 0.12, 'triangle', 0.07],
       hardLanding: [110, 45, 0.2, 'triangle', 0.1],
@@ -121,8 +171,8 @@ export class HUD {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = wave;
-    osc.frequency.setValueAtTime(f0, now);
-    osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
+    osc.frequency.setValueAtTime(f0 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1 * pitch), now + dur);
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain).connect(ctx.destination);

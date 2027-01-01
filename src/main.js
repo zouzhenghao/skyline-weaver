@@ -78,6 +78,12 @@ function onPlayerEvent(type, data) {
       hud.toast('高速跃离  +20', 'gold');
       challenges.hooks.addScore(20);
     }
+  } else if (type === 'glideEnd' && data.distance >= 25 && !data.cancelled) {
+    if (!onPlayerEvent._lastGlide || now - onPlayerEvent._lastGlide > 1200) {
+      onPlayerEvent._lastGlide = now;
+      challenges.hooks.addScore(15);
+      hud.toast(`空中滑翔 ${Math.round(data.distance)}m  +15`, '');
+    }
   } else if (type === 'noAnchor') {
     if (!onPlayerEvent._lastNoAnchor || now - onPlayerEvent._lastNoAnchor > 1500) {
       onPlayerEvent._lastNoAnchor = now;
@@ -93,6 +99,7 @@ challenges = new ChallengeManager(city, scene, {
   flash: () => hud && hud.flash(),
   sound: (t) => hud && hud.sound(t),
   addScore: (n) => { challenges.score += n; },
+  pop: (pos) => effects && effects.triggerBeacon(pos),
 });
 
 // ---------- 纪录持久化（localStorage） ----------
@@ -135,6 +142,7 @@ const edges = {
   jumpPressed: false, swingPressed: false, swingReleased: false,
   attachPressed: false, detachPressed: false, resetPressed: false,
   zipPressed: false, restartPressed: false, debugPressed: false, wallToggle: false,
+  glidePressed: false,
 };
 let swingHeld = false;
 let playing = false;
@@ -212,6 +220,11 @@ window.addEventListener('keydown', (e) => {
     else if (paused) resumeGame();
     return;
   }
+  if (code === 'KeyM') {
+    const muted = hud.toggleMute();
+    hud.toast(muted ? '音效已关闭' : '音效已开启', '');
+    return;
+  }
   if (!playing || paused) return;
   if (!keys.has(code)) {
     if (code === 'Space') edges.jumpPressed = true;
@@ -220,6 +233,7 @@ window.addEventListener('keydown', (e) => {
     if (code === 'KeyC') edges.detachPressed = true;
     if (code === 'KeyR') edges.resetPressed = true;
     if (code === 'KeyF') edges.zipPressed = true;
+    if (code === 'KeyX') edges.glidePressed = true;
     if (code === 'KeyT') edges.restartPressed = true;
     if (code === 'KeyP') edges.debugPressed = true;
   }
@@ -324,6 +338,7 @@ function frame(now) {
       speed: player.speed,
       velocity: player.vel,
       forward: player.facing,
+      gliding: player.gliding,
       wallNormal: player.wall ? player.wall.normal : null,
       wallTangent: player.wallTangent,
       anchor: player.swing ? player.swing.anchor : (player.zip ? player.zip.target : null),
@@ -334,10 +349,13 @@ function frame(now) {
     effects.update(dt, player);
     hud.update(dt, player, followCam, camera);
     hud.updatePhysicsPanel(dt, player);
+    hud.updateWind(player.totalSpeed);
 
     if (player.combo >= 4 && player.combo !== lastCombo) {
       challenges.score += 10;
       hud.toast(`流畅连段 ×${player.combo}  +10`, 'gold');
+      hud.sound('combo', 1 + Math.min(player.combo, 12) * 0.05);
+      if (player.combo >= 6) effects.triggerCombo(player.pos);
     }
     lastCombo = player.combo;
     clearEdges();
@@ -347,6 +365,7 @@ function frame(now) {
     hero.root.position.copy(player.pos);
     hero.update({ dt, state: 'ground', speed: 0, velocity: new THREE.Vector3(), forward: player.facing });
     followCam.update(dt, player, { turnX: 0, turnY: 0 });
+    hud.updateWind(0);
   }
   renderer.render(scene, camera);
 }

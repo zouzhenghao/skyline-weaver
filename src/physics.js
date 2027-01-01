@@ -33,6 +33,8 @@ const SWING_REEL_IN = 3.4;        // W/Shift 收绳速率
 const SWING_REEL_OUT = 4.2;       // S 放绳速率
 const ZIP_SPEED = 48;
 const ZIP_COOLDOWN = 2.2;
+const GLIDE_FALL = -3.4;          // 滑翔时的目标下沉速率
+const GLIDE_MAX = MAX_SPRINT + 3; // 滑翔水平速度上限（保动量）
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
@@ -69,6 +71,9 @@ export class PlayerController {
     this.lastAnchor = null;
     this.airTime = 0;
     this.lastGroundY = 0;
+    this.gliding = false;
+    this.glideTimer = 0;
+    this.glideStartPos = V();
     this.prevSpeed = 0;
     this.flow = 0;
     this.combo = 0;
@@ -103,6 +108,8 @@ export class PlayerController {
     this.swingReleaseGrace = 0;
     this.fallStartY = this.pos.y;
     this.airTime = 0;
+    this.gliding = false;
+    this.glideTimer = 0;
     this.facing.set(0, 0, -1);
     this.onEvent('reset', {});
   }
@@ -172,12 +179,13 @@ export class PlayerController {
     const jump = edgeFrame && input.jumpPressed;
     const attach = edgeFrame && input.attachPressed;
     const detach = edgeFrame && input.detachPressed;
+    const glide = edgeFrame && input.glidePressed;
     if (jump) this.jumpBufferTimer = JUMP_BUFFER;
 
     // ① 速度逻辑（只改速度与状态，不直接积分位置）
     switch (this.state) {
       case 'ground': this._groundVelocity(dt, input, wish, attach); break;
-      case 'air': this._airVelocity(dt, input, wish, attach); break;
+      case 'air': this._airVelocity(dt, input, wish, attach, glide); break;
       case 'wallrun':
       case 'climb': this._wallVelocity(dt, input, wish, jump, attach, detach); break;
       case 'swing': this._swingVelocity(dt, input, wish); break;
@@ -298,13 +306,19 @@ export class PlayerController {
     }
   }
 
-  // ---------- 空中：保留动量 + 可变跳高 + 土狼跳 ----------
-  _airVelocity(dt, input, wish, attach) {
+  // ---------- 空中：保留动量 + 可变跳高 + 土狼跳 + 滑翔 ----------
+  _airVelocity(dt, input, wish, attach, glide) {
     this.airTime += dt;
     this.grounded = false;
 
     if (this.coyoteTimer > 0 && this.jumpBufferTimer > 0) {
       this._doJump(input, true);
+    }
+
+    // 滑翔切换：空中按 X 展开 / 收起光翼
+    if (glide) {
+      if (this.gliding) this._endGlide(true);
+      else if (this.pos.y > 2.5) this._startGlide();
     }
 
     // 可变跳高：按住 Space 引力更轻，提前松开立即截断上升
@@ -313,6 +327,23 @@ export class PlayerController {
     if (this.vel.y > 0 && holding && this.jumpHoldTimer > 0) g *= 0.68;
     else if (this.vel.y > 0 && !holding) g *= 1.6;
     this.vel.y -= g * dt;
+
+    if (this.gliding) {
+      this.glideTimer += dt;
+      // 下沉率钳制：重力照常生效后，以有限减速度（空气刹车）把下沉速度
+      // 平滑收敛到 GLIDE_FALL，到位后每子步抵消重力增量保持恒定下沉
+      if (this.vel.y < GLIDE_FALL) {
+        this.vel.y = Math.min(GLIDE_FALL, this.vel.y + 30 * dt);
+      }
+      // 低速补速推进，高速只保留动量不硬拉上限
+      if (this.speed < GLIDE_MAX) {
+        const dir = wish.lengthSq() > 0.01 ? wish.clone().normalize()
+          : V(-Math.sin(input.cameraYaw), 0, -Math.cos(input.cameraYaw));
+        const add = Math.min((GLIDE_MAX - this.speed) * 0.55, 8) * dt;
+        this.vel.x += dir.x * add;
+        this.vel.z += dir.z * add;
+      }
+    }
 
     if (wish.lengthSq() > 0.01) {
       const target = wish.clone().multiplyScalar(input.sprint ? MAX_SPRINT : MAX_RUN);
@@ -345,8 +376,8 @@ export class PlayerController {
       }
     }
 
-    // 空中俯冲：Shift 下压，蓄能加速
-    if (input.sprint && this.vel.y < 2) {
+    // 空中俯冲：Shift 下压，蓄能加速（滑翔时不冲突）
+    if (input.sprint && !this.gliding && this.vel.y < 2) {
       this.vel.y -= 16 * dt;
       if (wish.lengthSq() > 0.01) {
         this.vel.x += wish.x * 11 * dt;
@@ -375,6 +406,23 @@ export class PlayerController {
     if (fromCoyote) this.stats.coyoteJumps++;
     this.bumpCombo('jump');
     this.onEvent('jump', { speed: this.speed, coyote: fromCoyote });
+  }
+
+  // ---------- 滑翔：展开光翼，减速下落并保持水平动量 ----------
+  _startGlide() {
+    this.gliding = true;
+    this.glideTimer = 0;
+    this.glideStartPos.copy(this.pos);
+    this.onEvent('glideStart', {});
+  }
+
+  _endGlide(cancelled) {
+    if (!this.gliding) return;
+    const duration = this.glideTimer;
+    const distance = Math.hypot(this.pos.x - this.glideStartPos.x, this.pos.z - this.glideStartPos.z);
+    this.gliding = false;
+    this.glideTimer = 0;
+    this.onEvent('glideEnd', { duration, distance, cancelled: !!cancelled });
   }
 
   // ---------- 贴墙：速度逻辑 ----------
@@ -561,6 +609,7 @@ export class PlayerController {
     this.grounded = false;
     this.swing = null;
     this.zip = null;
+    this._endGlide(true);
 
     const eps = RADIUS + 0.04;
     if (wall.along === 'x') this.pos.x = n.x > 0 ? b.maxX + eps : b.minX - eps;
@@ -601,6 +650,7 @@ export class PlayerController {
     this.wall = null;
     this.zip = null;
     this.grounded = false;
+    this._endGlide(true);
     this.lastAnchor = anchor;
     this.stats.swings++;
 
@@ -714,6 +764,7 @@ export class PlayerController {
     this.wall = null;
     this.swing = null;
     this.grounded = false;
+    this._endGlide(true);
     this.zipCooldown = ZIP_COOLDOWN;
     this.lastAnchor = best;
     const dir = best.pos.clone().sub(origin).normalize();
@@ -832,6 +883,7 @@ export class PlayerController {
         if (!this.grounded) {
           this.grounded = true;
           landed = true;
+          this._endGlide(true);
           this.hero.triggerLand(Math.min(1, impact / 24));
           this.landRecoveryTimer = Math.min(0.22, impact / 90);
           if (impact > 18) {

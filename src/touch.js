@@ -106,6 +106,7 @@ export class TouchControls {
 
     bind('tBtnZip', () => { this.edges.zipPressed = true; });
     bind('tBtnWall', () => { this.edges.wallToggle = true; });
+    bind('tBtnGlide', () => { this.edges.glidePressed = true; });
     bind('tBtnPause', () => this.onPause());
 
     const full = document.getElementById('tBtnFull');

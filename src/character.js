@@ -138,7 +138,7 @@ export class Hero {
       fwd.y = 0;
       if (fwd.lengthSq() < 0.001) fwd.set(vel.x, 0, vel.z);
       fwd.normalize();
-      tilt = -0.14;
+      tilt = ctx.gliding ? -1.02 : -0.14;
     } else if (state === 'wallrun' || state === 'climb') {
       const n = ctx.wallNormal ? ctx.wallNormal.clone().normalize() : new THREE.Vector3(0, 0, 1);
       const t = ctx.wallTangent && ctx.wallTangent.lengthSq() > 0.001
@@ -196,6 +196,17 @@ export class Hero {
       AL.pivot.rotation.z = 0.12;
       AR.pivot.rotation.z = -0.12;
       this.head.rotation.x = -tilt * 0.4;
+    } else if (state === 'air' && ctx.gliding) {
+      // 滑翔：双臂后掠成翼，身体水平舒展
+      AL.pivot.rotation.x = 0.5;
+      AL.pivot.rotation.z = 1.25;
+      AR.pivot.rotation.x = 0.5;
+      AR.pivot.rotation.z = -1.25;
+      L.pivot.rotation.x = 0.12;
+      R.pivot.rotation.x = 0.12;
+      L.lower.rotation.x = 0.15;
+      R.lower.rotation.x = 0.15;
+      this.head.rotation.x = 0.35;
     } else if (state === 'air') {
       L.pivot.rotation.x = -0.55;
       L.lower.rotation.x = 0.95;

@@ -432,18 +432,114 @@ const result = await page.evaluate(() => {
   // 34. 信标猎人挑战：定义存在、指引可用、收集 5 枚后判定完成
   const hunterOk = (() => {
     const defs = challenges.definitions;
-    if (defs.length !== 7 || defs[6].title !== '信标猎人') return { ok: false, total: defs.length };
-    challenges.index = 6;
-    challenges._activate(6);
+    if (defs.length !== 8 || defs[7].title !== '信标猎人') return { ok: false, total: defs.length };
+    challenges.index = 7;
+    challenges._activate(7);
     const guide = challenges.getGuidance(player);
     let n = 0;
     for (const b of challenges.beacons) { if (n < 5 && !b.collected) { b.collected = true; n++; } }
-    const done = defs[6].check(player, challenges.state, challenges);
-    const prog = defs[6].progress(challenges.state, challenges);
+    const done = defs[7].check(player, challenges.state, challenges);
+    const prog = defs[7].progress(challenges.state, challenges);
     challenges.restart();
     return { total: defs.length, guide: !!guide, done, prog: +prog.toFixed(2), ok: !!guide && done && prog === 1 };
   })();
   out.tests.beaconHunter = hunterOk;
+
+  // 35. 滑翔系统：空中展开光翼、下沉率钳制、推进补速、收翼与取消
+  const glideOk = (() => {
+    player.resetToStart();
+    player.pos.set(0, 160, 150); // 高于全部建筑，避免途中撞墙自动吸附
+    player.vel.set(0, -9, -26);
+    player.state = 'air'; player.grounded = false; player.wall = null; player.wallLockTimer = 0;
+    followCam.yaw = 0;
+    const input0 = baseInput({ glidePressed: true });
+    player.update(1 / 60, input0);
+    const started = player.gliding;
+    const evt = [];
+    player.onEvent = (t, d) => evt.push([t, d]);
+    for (let i = 0; i < 120; i++) player.update(1 / 60, baseInput({ moveZ: 1 }));
+    const fallRate = player.vel.y;
+    const hSpeed = player.speed;
+    const dist = Math.hypot(player.pos.x - 0, player.pos.z - 150);
+    const glideEndEvt = evt.find(([t]) => t === 'glideEnd');
+    // 收翼
+    player.update(1 / 60, baseInput({ glidePressed: true }));
+    const stopped = !player.gliding;
+    // 摆荡取消（回到起始屋顶上空，保证有锚点）
+    player.resetToStart();
+    followCam.yaw = 0;
+    player.pos.y += 30;
+    player.vel.set(0, -8, -20);
+    player.state = 'air'; player.grounded = false; player.wall = null; player.wallLockTimer = 0;
+    player.update(1 / 60, baseInput({ glidePressed: true }));
+    const glideRestarted = player.gliding;
+    player.update(1 / 60, baseInput({ swingPressed: true, swingHeld: true }));
+    const cancelOnSwing = !player.gliding && player.state === 'swing';
+    // 挑战定义
+    const defs = challenges.definitions;
+    const idx = defs.findIndex(d => d.title === '滑翔大师');
+    return {
+      started, stopped, glideRestarted, cancelOnSwing, fallRate: +fallRate.toFixed(2), hSpeed: +hSpeed.toFixed(1),
+      dist: +dist.toFixed(1), glideEndDist: glideEndEvt ? +glideEndEvt[1].distance.toFixed(1) : null,
+      challengeIndex: idx, total: defs.length,
+      ok: started && stopped && glideRestarted && cancelOnSwing && fallRate > -4.2 && fallRate < -2.4
+        && hSpeed > 22 && dist > 40 && idx === 6 && defs.length === 8,
+    };
+  })();
+  out.tests.glideSystem = glideOk;
+
+  // 36. 音效系统：静音开关与风声节点
+  const audioOk = (() => {
+    const m0 = hud.muted;
+    const t1 = hud.toggleMute();
+    const mutedOn = hud.muted && !m0;
+    const t2 = hud.toggleMute();
+    const mutedOff = !hud.muted;
+    // 无 AudioContext（无头）时风声接口不抛错
+    let windSafe = true;
+    try { hud.updateWind(40); hud.updateWind(0); } catch (e) { windSafe = false; }
+    return { mutedOn, mutedOff, windSafe, ok: mutedOn && mutedOff && windSafe };
+  })();
+  out.tests.audioMute = audioOk;
+
+  // 37. 特效：滑翔光翼 / 信标爆闪环 / 连段冲击环
+  const fxOk = (() => {
+    player.resetToStart();
+    player.vel.set(0, -3, -20);
+    player.state = 'air'; player.grounded = false; player.gliding = true;
+    g.effects.update(0.5, player);
+    const wingsShown = g.effects.wings.visible;
+    player.gliding = false;
+    g.effects.update(1.2, player);
+    const wingsHidden = !g.effects.wings.visible;
+    player.pos.set(10, 30, 10);
+    g.effects.triggerBeacon(player.pos);
+    g.effects.update(1 / 60, player);
+    const popShown = g.effects.popRing.mesh.visible;
+    g.effects.triggerCombo(player.pos);
+    g.effects.update(1 / 60, player);
+    const comboShown = g.effects.comboRing.mesh.visible;
+    g.effects.update(2, player);
+    return {
+      wingsShown, wingsHidden, popShown, comboShown,
+      ok: wingsShown && wingsHidden && popShown && comboShown,
+    };
+  })();
+  out.tests.glideEffects = fxOk;
+
+  // 38. 触屏翼按钮
+  const glideBtnOk = (() => {
+    const t = g.touch;
+    t.root.classList.remove('hidden');
+    g.freeze = true;
+    const el = document.getElementById('tBtnGlide');
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 12, pointerType: 'touch', isPrimary: true }));
+    const pressed = t.edges.glidePressed;
+    el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 12, pointerType: 'touch', isPrimary: true }));
+    g.freeze = false;
+    return { pressed, exists: !!el, ok: pressed && !!el };
+  })();
+  out.tests.glideTouchBtn = glideBtnOk;
 
   const checks = Object.entries(out.tests).filter(([, v]) => v && typeof v === 'object' && 'ok' in v);
   out.summary = { total: checks.length, passed: checks.filter(([, v]) => v.ok).length, failed: checks.filter(([, v]) => !v.ok).map(([k]) => k) };
@@ -538,7 +634,7 @@ async function mobileShot(width, height, portrait, file) {
   await page.screenshot({ path: path.join(ROOT, file) });
   return page.evaluate((p) => {
     const vw = innerWidth, vh = innerHeight;
-    const ids = ['joyBase', 'tBtnJump', 'tBtnSwing', 'tBtnZip', 'tBtnWall', 'tBtnFull', 'tBtnPause'];
+    const ids = ['joyBase', 'tBtnJump', 'tBtnSwing', 'tBtnZip', 'tBtnWall', 'tBtnGlide', 'tBtnFull', 'tBtnPause'];
     const pos = {};
     let all = true;
     for (const id of ids) {
