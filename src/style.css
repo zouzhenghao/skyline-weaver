@@ -36,7 +36,7 @@ body {
 .status-panel { top: 18px; left: 18px; width: 226px; padding: 13px 15px 12px; }
 .status-row { display: flex; align-items: center; gap: 8px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); flex: none; }
-.state-name { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; }
+.state-name { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; white-space: nowrap; }
 .state-en { margin-left: auto; font-size: 10px; letter-spacing: 1.4px; color: var(--muted); font-weight: 600; }
 .metrics { display: flex; justify-content: space-between; margin-top: 11px; }
 .metric { display: flex; flex-direction: column; }
@@ -171,4 +171,141 @@ body {
   .compass-bar { top: auto; bottom: 68px; font-size: 10px; }
   .controls { grid-template-columns: 1fr; }
   .modal h1 { font-size: 36px; }
+}
+
+/* ---------- 触屏控制 ---------- */
+html, body { overscroll-behavior: none; }
+#scene, #app, #hud { touch-action: none; }
+
+.touch-ui {
+  position: absolute; inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+.touch-ui.hidden { display: none !important; }
+
+.joy-base {
+  position: absolute; left: 26px; bottom: 30px;
+  width: 128px; height: 128px; border-radius: 50%;
+  pointer-events: auto;
+  background: rgba(8, 20, 36, 0.38);
+  border: 1.5px solid rgba(120, 205, 235, 0.35);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  touch-action: none;
+}
+.joy-base::after {
+  content: ''; position: absolute; inset: 26px; border-radius: 50%;
+  border: 1px dashed rgba(120, 205, 235, 0.22);
+}
+.joy-thumb {
+  position: absolute; left: 50%; top: 50%;
+  width: 54px; height: 54px; border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 35% 30%, rgba(140, 235, 250, 0.85), rgba(50, 150, 180, 0.55));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  pointer-events: none;
+}
+
+.btn-cluster {
+  position: absolute; right: 22px; bottom: 26px;
+  width: 220px; height: 190px;
+  pointer-events: none;
+}
+.tbtn {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 50%;
+  border: 1.5px solid rgba(120, 205, 235, 0.4);
+  background: rgba(8, 22, 38, 0.5);
+  color: #dcf6ff;
+  font-family: inherit; font-weight: 800;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s ease, background 0.08s ease;
+}
+.tbtn.pressed { transform: scale(0.92); background: rgba(72, 229, 240, 0.35); }
+.tbtn-jump { right: 8px; bottom: 6px; width: 84px; height: 84px; font-size: 22px; border-color: rgba(255, 182, 92, 0.55); color: #ffe2ba; }
+.tbtn-swing { right: 104px; bottom: 44px; width: 76px; height: 76px; font-size: 20px; border-color: rgba(255, 182, 92, 0.45); color: #ffe2ba; }
+.tbtn-zip { right: 132px; bottom: 128px; width: 60px; height: 60px; font-size: 15px; }
+.tbtn-wall { right: 30px; bottom: 106px; width: 60px; height: 60px; font-size: 15px; }
+
+.sys-cluster {
+  position: absolute; right: 22px; bottom: 232px;
+  display: flex; gap: 10px; pointer-events: none;
+}
+.tsys {
+  pointer-events: auto;
+  width: 44px; height: 44px; border-radius: 12px;
+  border: 1.5px solid rgba(120, 205, 235, 0.35);
+  background: rgba(8, 22, 38, 0.5);
+  color: #cfeaff; font-size: 17px;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+.tsys:active { background: rgba(72, 229, 240, 0.3); }
+
+body.is-touch .controls.is-desktop { display: none; }
+body.is-touch .controls.is-mobile { display: grid; }
+
+/* ---------- 触屏 HUD 紧凑布局 ---------- */
+body.is-touch .status-panel {
+  width: 158px; padding: 8px 10px; top: calc(10px + env(safe-area-inset-top, 0px));
+  left: calc(10px + env(safe-area-inset-left, 0px));
+}
+body.is-touch .state-name { font-size: 13px; }
+body.is-touch .metric strong { font-size: 16px; }
+body.is-touch .metric span { font-size: 9px; }
+body.is-touch .metrics { margin-top: 7px; }
+body.is-touch .flow-bar { margin-top: 7px; }
+body.is-touch .combo-text { font-size: 9px; margin-top: 4px; }
+body.is-touch .zip-text { font-size: 9px; margin-top: 3px; }
+body.is-touch #recordText { display: none; }
+
+body.is-touch .challenge-panel {
+  width: 168px; padding: 8px 10px; top: calc(10px + env(safe-area-inset-top, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
+}
+body.is-touch .challenge-panel h2 { font-size: 13px; margin-top: 4px; }
+body.is-touch .challenge-panel p { display: none; }
+body.is-touch .challenge-steps { display: none; }
+body.is-touch .progress-track { margin-top: 6px; }
+
+body.is-touch .compass-bar {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  bottom: auto; left: 50%; font-size: 10px; padding: 5px 10px; gap: 6px;
+}
+body.is-touch .toast-stack { top: 56px; }
+
+body.is-touch .minimap-panel {
+  left: 50%; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  padding: 4px;
+}
+body.is-touch #minimap { width: 96px; height: 96px; }
+body.is-touch .minimap-caption { display: none; }
+
+body.is-touch .context-hints { display: none; }
+body.is-touch .physics-panel { right: calc(10px + env(safe-area-inset-right, 0px)); bottom: 236px; min-width: 180px; }
+
+/* 竖屏窄机：罗盘下移避开左右面板，摇杆缩小避让小地图 */
+body.is-touch.portrait .compass-bar { top: calc(210px + env(safe-area-inset-top, 0px)); }
+body.is-touch.portrait .toast-stack { top: 250px; }
+body.is-touch.portrait .joy-base { width: 112px; height: 112px; left: 22px; bottom: 22px; }
+body.is-touch.portrait .joy-thumb { width: 48px; height: 48px; }
+body.is-touch.portrait #minimap { width: 90px; height: 90px; }
+
+/* 超矮横屏（手机横握）：面板进一步压缩 */
+@media (max-height: 460px) {
+  body.is-touch .status-panel { width: 140px; padding: 6px 8px; }
+  body.is-touch .challenge-panel { width: 150px; padding: 6px 8px; }
+  body.is-touch .metric strong { font-size: 14px; }
+  body.is-touch .joy-base { width: 108px; height: 108px; left: 14px; bottom: 14px; }
+  body.is-touch .joy-thumb { width: 46px; height: 46px; }
+  body.is-touch .btn-cluster { right: 12px; bottom: 14px; }
+  body.is-touch .tbtn-jump { width: 72px; height: 72px; }
+  body.is-touch .tbtn-swing { width: 64px; height: 64px; right: 88px; bottom: 36px; }
+  body.is-touch .tbtn-zip { width: 52px; height: 52px; right: 112px; bottom: 110px; }
+  body.is-touch .tbtn-wall { width: 52px; height: 52px; right: 24px; bottom: 92px; }
+  body.is-touch .sys-cluster { bottom: 176px; right: 14px; }
+  body.is-touch .tsys { width: 38px; height: 38px; }
 }

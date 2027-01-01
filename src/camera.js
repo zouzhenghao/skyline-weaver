@@ -62,13 +62,14 @@ export class FollowCamera {
         this.lastMouse.x = e.clientX; this.lastMouse.y = e.clientY;
       }
     });
-    this.dom.addEventListener('mousedown', (e) => {
+    this.dom.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return; // 触屏视角由 TouchControls 处理
       if (e.button === 0 && document.pointerLockElement !== this.dom) {
         this.dragging = true;
         this.lastMouse.x = e.clientX; this.lastMouse.y = e.clientY;
       }
     });
-    window.addEventListener('mouseup', () => { this.dragging = false; });
+    window.addEventListener('pointerup', () => { this.dragging = false; });
     document.addEventListener('pointerlockchange', () => {
       if (this.onLockChange) this.onLockChange(document.pointerLockElement === this.dom);
     });

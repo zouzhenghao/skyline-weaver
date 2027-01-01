@@ -361,6 +361,90 @@ const result = await page.evaluate(() => {
     ok: player.state === 'wallrun' && player.speed > 24,
   };
 
+  // 32. 触屏控制模块：摇杆 / 视角滑动 / 动作按钮（合成 pointer 事件模拟触屏）
+  const touchOut = (() => {
+    const t = g.touch;
+    const res = { exists: !!t, isTouchFlag: g.isTouch };
+    if (!t) return res;
+    t.root.classList.remove('hidden'); // 桌面环境默认隐藏，测试需要展开
+    const fire = (el, type, opts) => el.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, pointerId: 7, pointerType: 'touch', isPrimary: true, ...opts,
+    }));
+    // 摇杆：上推前进，右推满冲刺，松开归零
+    const joy = document.getElementById('joyBase');
+    const r = joy.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    fire(joy, 'pointerdown', { clientX: cx, clientY: cy });
+    fire(joy, 'pointermove', { clientX: cx, clientY: cy - 44 });
+    res.joyForward = { moveZ: +t.moveZ.toFixed(2), moveX: +t.moveX.toFixed(2) };
+    fire(joy, 'pointermove', { clientX: cx + 70, clientY: cy });
+    res.joySprint = { moveX: +t.moveX.toFixed(2), sprint: t.sprint };
+    fire(joy, 'pointerup', { clientX: cx + 70, clientY: cy });
+    res.joyRelease = { moveX: t.moveX, moveZ: t.moveZ, sprint: t.sprint };
+    // 视角：右侧滑动，右滑视野向右（yaw 减小）
+    const cv = document.getElementById('scene');
+    g.followCam.yaw = 0;
+    fire(cv, 'pointerdown', { pointerId: 8, clientX: 400, clientY: 300 });
+    fire(cv, 'pointermove', { pointerId: 8, clientX: 450, clientY: 300 });
+    fire(cv, 'pointerup', { pointerId: 8, clientX: 450, clientY: 300 });
+    res.lookYaw = +g.followCam.yaw.toFixed(3);
+    res.lookOk = g.followCam.yaw < -0.1;
+    // 按钮 edges（冻结主循环避免边沿被消费）
+    g.freeze = true;
+    const press = (id) => { const el = document.getElementById(id); fire(el, 'pointerdown', { pointerId: 9 }); return el; };
+    const swingBtn = press('tBtnSwing');
+    res.swingHeld = t.swingHeld;
+    res.edgesSwingPressed = t.edges.swingPressed;
+    fire(swingBtn, 'pointerup', { pointerId: 9 });
+    res.edgesSwingReleased = t.edges.swingReleased;
+    res.edgesSwingHeldOff = !t.swingHeld;
+    const jumpBtn = press('tBtnJump');
+    res.jumpHeld = t.jumpHeld;
+    res.edgesJump = t.edges.jumpPressed;
+    fire(jumpBtn, 'pointerup', { pointerId: 9 });
+    res.jumpReleased = !t.jumpHeld;
+    press('tBtnWall');
+    res.wallToggle = t.edges.wallToggle;
+    press('tBtnZip');
+    res.zipPressed = t.edges.zipPressed;
+    g.freeze = false;
+    res.ok = res.joyForward.moveZ > 0.6 && Math.abs(res.joyForward.moveX) < 0.2
+      && res.joySprint.sprint && res.joyRelease.moveX === 0 && res.joyRelease.moveZ === 0
+      && res.lookOk && res.swingHeld && res.edgesSwingPressed && res.edgesSwingReleased
+      && res.edgesSwingHeldOff && res.jumpHeld && res.edgesJump && res.jumpReleased
+      && res.wallToggle && res.zipPressed;
+    return res;
+  })();
+  out.tests.touchControls = touchOut;
+
+  // 33. 纪录持久化：写入 localStorage 并可回读
+  g.records.bestSpeed = 233; g.records.bestCombo = 9; g.records.bestScore = 1234;
+  g.saveRecords();
+  const savedRaw = localStorage.getItem('skyline-weaver-records-v1');
+  const savedObj = savedRaw ? JSON.parse(savedRaw) : null;
+  out.tests.recordsPersist = {
+    saved: savedObj,
+    ok: !!savedObj && savedObj.bestScore === 1234 && savedObj.bestCombo >= 9 && savedObj.bestSpeed >= 233,
+  };
+  g.records.bestSpeed = 0; g.records.bestCombo = 0; g.records.bestScore = 0;
+  g.saveRecords();
+
+  // 34. 信标猎人挑战：定义存在、指引可用、收集 5 枚后判定完成
+  const hunterOk = (() => {
+    const defs = challenges.definitions;
+    if (defs.length !== 7 || defs[6].title !== '信标猎人') return { ok: false, total: defs.length };
+    challenges.index = 6;
+    challenges._activate(6);
+    const guide = challenges.getGuidance(player);
+    let n = 0;
+    for (const b of challenges.beacons) { if (n < 5 && !b.collected) { b.collected = true; n++; } }
+    const done = defs[6].check(player, challenges.state, challenges);
+    const prog = defs[6].progress(challenges.state, challenges);
+    challenges.restart();
+    return { total: defs.length, guide: !!guide, done, prog: +prog.toFixed(2), ok: !!guide && done && prog === 1 };
+  })();
+  out.tests.beaconHunter = hunterOk;
+
   const checks = Object.entries(out.tests).filter(([, v]) => v && typeof v === 'object' && 'ok' in v);
   out.summary = { total: checks.length, passed: checks.filter(([, v]) => v.ok).length, failed: checks.filter(([, v]) => !v.ok).map(([k]) => k) };
   return out;
@@ -433,6 +517,47 @@ await page.evaluate(() => {
   g.renderer.render(g.hero.root.parent, g.camera);
 });
 await page.screenshot({ path: path.join(ROOT, 'shot_v3_zip.png') });
+
+// ---------- 移动端布局验证（竖屏 / 横屏） ----------
+async function mobileShot(width, height, portrait, file) {
+  await page.setViewport({ width, height });
+  await page.evaluate((p) => {
+    const g = window.__game;
+    document.body.classList.add('is-touch');
+    document.body.classList.toggle('portrait', p);
+    g.touch.root.classList.remove('hidden');
+    g.freeze = true;
+    g.player.resetToStart();
+    g.followCam.yaw = 0.42; g.followCam.pitch = 0.08;
+    g.followCam.update(0.25, g.player, {});
+    g.hero.root.position.copy(g.player.pos);
+    g.hero.update({ dt: 1 / 60, state: 'ground', speed: 0, velocity: g.player.vel, forward: g.player.facing });
+    g.hud.update(1 / 60, g.player, g.followCam, g.camera);
+    g.renderer.render(g.hero.root.parent, g.camera);
+  }, portrait);
+  await page.screenshot({ path: path.join(ROOT, file) });
+  return page.evaluate((p) => {
+    const vw = innerWidth, vh = innerHeight;
+    const ids = ['joyBase', 'tBtnJump', 'tBtnSwing', 'tBtnZip', 'tBtnWall', 'tBtnFull', 'tBtnPause'];
+    const pos = {};
+    let all = true;
+    for (const id of ids) {
+      const r = document.getElementById(id).getBoundingClientRect();
+      const inView = r.width > 0 && r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh;
+      pos[id] = inView;
+      if (!inView) all = false;
+    }
+    const status = document.querySelector('.status-panel').getBoundingClientRect();
+    const challenge = document.querySelector('.challenge-panel').getBoundingClientRect();
+    const overlap = !(status.right < challenge.left || challenge.right < status.left);
+    return { viewport: `${vw}x${vh}`, portrait: p, buttonsInView: pos, allButtonsInView: all, panelsOverlap: overlap };
+  }, portrait);
+}
+
+const mobilePortrait = await mobileShot(390, 844, true, 'shot_mobile_portrait.png');
+const mobileLandscape = await mobileShot(844, 390, false, 'shot_mobile_landscape.png');
+console.log('=== 移动端布局 ===');
+console.log(JSON.stringify({ portrait: mobilePortrait, landscape: mobileLandscape }, null, 2));
 
 await browser.close();
 server.close();

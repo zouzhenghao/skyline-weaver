@@ -165,7 +165,9 @@ export class HUD {
       ? `F 蛛网弹射 · 冷却 ${player.zipCooldown.toFixed(1)}s`
       : 'F 蛛网弹射 · 就绪';
     this.el.zipText.classList.toggle('cooling', player.zipCooldown > 0.05);
-    this.el.recordText.textContent = `最高速 ${Math.round(player.bestSpeed)} km/h · 最高连段 ${player.bestCombo}`;
+    this.el.recordText.textContent = this.records
+      ? `最高速 ${Math.round(player.bestSpeed)} km/h · 最高连段 ${player.bestCombo} · 最佳 ${Math.round(Math.max(this.records.bestScore, this.challenges.score))} 分`
+      : `最高速 ${Math.round(player.bestSpeed)} km/h · 最高连段 ${player.bestCombo}`;
 
     // 状态按键提示
     if (this._hintState !== player.state) {

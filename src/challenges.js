@@ -90,6 +90,22 @@ export class ChallengeManager {
     }
   }
 
+  _beaconsCollected() {
+    let n = 0;
+    for (const b of this.beacons) if (b.collected) n++;
+    return n;
+  }
+
+  _nearestBeacon(player) {
+    let best = null, bd = Infinity;
+    for (const b of this.beacons) {
+      if (b.collected) continue;
+      const d = player.pos.distanceTo(b.pos);
+      if (d < bd) { bd = d; best = b; }
+    }
+    return best;
+  }
+
   get definitions() {
     if (this._defs) return this._defs;
     this._defs = [
@@ -206,6 +222,18 @@ export class ChallengeManager {
         },
         progress: (s) => 0,
         stepStates: (s) => [s.done],
+      },
+      {
+        title: '信标猎人',
+        desc: '收集 5 枚屋顶探索信标，跟随青色光柱逐一点亮全城高点',
+        points: 200,
+        steps: ['收集探索信标 5 / 12'],
+        ring: null,
+        onEvent: () => {},
+        check: (player, s, mgr) => mgr._beaconsCollected() >= 5,
+        progress: (s, mgr) => Math.min(1, mgr._beaconsCollected() / 5),
+        stepStates: (s, mgr) => [mgr._beaconsCollected() >= 5],
+        stepLabels: (s, mgr) => [`收集探索信标 ${mgr._beaconsCollected()} / 5`],
       },
     ];
     return this._defs;
@@ -361,12 +389,7 @@ export class ChallengeManager {
   getGuidance(player) {
     if (this.index >= this.definitions.length) {
       // 全通关后指向最近的未收集信标
-      let best = null, bd = Infinity;
-      for (const b of this.beacons) {
-        if (b.collected) continue;
-        const d = player.pos.distanceTo(b.pos);
-        if (d < bd) { bd = d; best = b; }
-      }
+      const best = this._nearestBeacon(player);
       return best ? { pos: best.pos, label: '探索信标', short: '信标', color: 'cyan' } : null;
     }
     const def = this.definitions[this.index];
@@ -374,6 +397,10 @@ export class ChallengeManager {
       // 指向起始楼附近的立面
       const b = this._closestBuilding(player.pos.x + 30, player.pos.z - 30, this.city.startBuilding);
       return { pos: V(b.x, b.h * 0.6, b.z + b.d / 2 + 1), label: '冲向建筑立面', short: '攀爬目标', color: 'gold' };
+    }
+    if (def.title === '信标猎人') {
+      const best = this._nearestBeacon(player);
+      return best ? { pos: best.pos, label: '收集探索信标', short: '信标', color: 'cyan' } : null;
     }
     if (this.state.next < this.checkpoints.length) {
       return { pos: this.checkpoints[this.state.next], label: '穿越检查点', short: '检查点', color: 'gold' };

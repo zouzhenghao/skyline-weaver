@@ -7,10 +7,17 @@ import { FollowCamera } from './camera.js';
 import { ChallengeManager } from './challenges.js';
 import { HUD } from './hud.js';
 import { Effects } from './effects.js';
+import { TouchControls, isTouchDevice } from './touch.js';
 
+const IS_TOUCH = isTouchDevice();
+
+// ---------- 渲染器与移动端性能档 ----------
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const DPR_CAP = IS_TOUCH ? 1.5 : 2;
+let resScale = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+if (IS_TOUCH && window.innerWidth < 520) resScale = Math.min(resScale, 1.15); // 小屏再降一档
+renderer.setPixelRatio(resScale);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.18;
@@ -88,24 +95,59 @@ challenges = new ChallengeManager(city, scene, {
   addScore: (n) => { challenges.score += n; },
 });
 
+// ---------- 纪录持久化（localStorage） ----------
+const RECORD_KEY = 'skyline-weaver-records-v1';
+const records = { bestSpeed: 0, bestCombo: 0, bestScore: 0 };
+try {
+  const saved = JSON.parse(localStorage.getItem(RECORD_KEY) || 'null');
+  if (saved && typeof saved === 'object') {
+    records.bestSpeed = +saved.bestSpeed || 0;
+    records.bestCombo = +saved.bestCombo || 0;
+    records.bestScore = +saved.bestScore || 0;
+  }
+} catch (e) { /* 损坏则重置 */ }
+
+function saveRecords() {
+  try {
+    records.bestSpeed = Math.max(records.bestSpeed, player.bestSpeed || 0);
+    records.bestCombo = Math.max(records.bestCombo, player.bestCombo || 0);
+    records.bestScore = Math.max(records.bestScore, challenges ? challenges.score : 0);
+    localStorage.setItem(RECORD_KEY, JSON.stringify({
+      bestSpeed: Math.round(records.bestSpeed),
+      bestCombo: records.bestCombo,
+      bestScore: Math.round(records.bestScore),
+    }));
+  } catch (e) { /* 隐私模式忽略 */ }
+}
+window.addEventListener('visibilitychange', () => { if (document.hidden) saveRecords(); });
+window.addEventListener('pagehide', saveRecords);
+
 hud = new HUD(city, challenges);
+hud.records = records;
 const effects = new Effects(scene);
+// 开局即带入历史纪录（可被继续刷新）
+player.bestSpeed = Math.max(player.bestSpeed, records.bestSpeed);
+player.bestCombo = Math.max(player.bestCombo, records.bestCombo);
 
 // ---------- 输入 ----------
 const keys = new Set();
 const edges = {
   jumpPressed: false, swingPressed: false, swingReleased: false,
   attachPressed: false, detachPressed: false, resetPressed: false,
-  zipPressed: false, restartPressed: false, debugPressed: false,
+  zipPressed: false, restartPressed: false, debugPressed: false, wallToggle: false,
 };
 let swingHeld = false;
 let playing = false;
 let paused = false;
 
+// ---------- 触屏控制 ----------
+const touch = new TouchControls(followCam, edges, { onPause: () => pauseGame() });
+
 const startOverlay = document.getElementById('startOverlay');
 const pauseOverlay = document.getElementById('pauseOverlay');
 
 function requestLock() {
+  if (IS_TOUCH) return; // 触屏不使用指针锁定
   try {
     const p = canvas.requestPointerLock && canvas.requestPointerLock();
     if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -193,11 +235,16 @@ window.addEventListener('keyup', (e) => {
 });
 
 window.addEventListener('blur', () => { keys.clear(); swingHeld = false; });
+function updateOrientationClass() {
+  document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth);
+}
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  updateOrientationClass();
 });
+updateOrientationClass();
 
 function buildInput() {
   const moveZ = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
@@ -213,7 +260,7 @@ function buildInput() {
     turnY: (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0),
     ...edges,
   };
-  return input;
+  return touch.blend(input);
 }
 
 function clearEdges() {
@@ -224,14 +271,42 @@ function clearEdges() {
 let lastTime = performance.now();
 let elapsed = 0;
 let lastCombo = 0;
+let recTimer = 0;
+// 动态分辨率：帧率过低自动降低渲染比例，空闲时逐步回升
+let perfTimer = 1.2, perfAccum = 0, perfFrames = 0;
+
+function adaptResolution() {
+  if (perfFrames === 0) return;
+  const fps = perfFrames / perfAccum;
+  perfAccum = 0; perfFrames = 0;
+  if (fps < 40 && resScale > 0.62) {
+    resScale = Math.max(0.62, resScale - 0.15);
+    renderer.setPixelRatio(resScale);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  } else if (fps > 56 && resScale < Math.min(window.devicePixelRatio || 1, DPR_CAP)) {
+    resScale = Math.min(Math.min(window.devicePixelRatio || 1, DPR_CAP), resScale + 0.1);
+    renderer.setPixelRatio(resScale);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+}
 
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
+  perfAccum += dt; perfFrames += 1;
+  perfTimer -= dt;
+  if (perfTimer <= 0) { perfTimer = 1.2; adaptResolution(); }
 
   if (playing && !paused && !window.__game.freeze) {
+    // 触屏「墙」按钮：按当前状态映射为吸附或脱离
+    if (edges.wallToggle) {
+      if (player.wall || player.state === 'climb' || player.state === 'wallrun') edges.detachPressed = true;
+      else edges.attachPressed = true;
+    }
     elapsed += dt;
+    recTimer -= dt;
+    if (recTimer <= 0) { recTimer = 4; saveRecords(); }
     const input = buildInput();
     if (input.resetPressed) {
       player.resetToStart();
@@ -278,4 +353,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // 便于自动化验收与调试
-window.__game = { city, hero, player, followCam, challenges, hud, effects, camera, renderer, startGame, pauseGame, resumeGame };
+window.__game = { city, hero, player, followCam, challenges, hud, effects, touch, records, camera, renderer, startGame, pauseGame, resumeGame, saveRecords, isTouch: IS_TOUCH, get resScale() { return resScale; } };
